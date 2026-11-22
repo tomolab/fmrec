@@ -89,6 +89,7 @@
 | `PODCAST_TITLE` | `FM/radiko 録音` | フィードのタイトル |
 | `PODCAST_SPLIT_BY_STATION` | `no` | 局ごとの個別フィード(feed_<局名>.xml)も生成するか |
 | `PODCAST_DEDUP` | `yes` | FMとradikoの二重録音を統合フィードで1本にまとめるか |
+| `PODCAST_KEYWORD_FEEDS` | `yes` | キーワード別フィード(feed_k_*.xml)を keywords.txt の全行について作るか。行に `nofeed` を書くとその行だけ作らない |
 | `PODCAST_AUTO_FEED` | `yes` | 録音完了時にフィードを自動更新するか |
 
 **PODCAST_BASE_URL は最重要**。ここが誤っているとスマホで再生できません。

@@ -327,6 +327,91 @@ def dedup_fm_priority(files_meta):
     return chosen
 
 
+def load_keyword_feeds(path, stations_path):
+    """keywords.txt を読み、キーワード別フィード用の定義を返す。
+    schedule_programs.py と同じ書式(@局 / -除外 / !共通除外 / time=)を解釈する。
+    once は予約時の重複回避なのでフィードでは無視。
+    追加トークン: nofeed=この行のフィードを作らない(feed は旧版互換で無視)。
+    戻り値: (defs, global_nots)
+      defs: [dict(kw, stations(set|None), nots, times, force, suppress), ...]
+    @局 は局ID・局名のどちらでも書けるので、stations.conf から ID→局名 を引いて
+    録音ファイルの局名(album)と照合できるようにする。"""
+    defs, global_nots = [], []
+    if not path.is_file():
+        return defs, global_nots
+    id2name = {}
+    if stations_path.is_file():
+        for line in stations_path.read_text(encoding="utf-8").splitlines():
+            t = line.split("#", 1)[0].split()
+            if len(t) >= 3:
+                id2name[t[0]] = t[2]
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("!"):
+            if line[1:].strip():
+                global_nots.append(line[1:].strip())
+            continue
+        stations, nots, times, parts = None, [], [], []
+        force = suppress = False
+        for tok in line.split():
+            low = tok.lower()
+            if tok.startswith("@") and len(tok) > 1:
+                stations = set()
+                for x in tok[1:].split(","):
+                    x = x.strip()
+                    if x:
+                        stations.add(x)
+                        if x in id2name:
+                            stations.add(id2name[x])
+            elif tok.startswith("-") and len(tok) > 1:
+                nots.append(tok[1:])
+            elif low == "once":
+                pass
+            elif low == "feed":
+                force = True
+            elif low == "nofeed":
+                suppress = True
+            elif low.startswith("time="):
+                for rng in tok[5:].split(","):
+                    mm = re.fullmatch(r"(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})",
+                                      rng.strip())
+                    if mm:
+                        h1, m1, h2, m2 = map(int, mm.groups())
+                        times.append(((h1 * 60 + m1) % 1440,
+                                      (h2 * 60 + m2) % 1440))
+            else:
+                parts.append(tok)
+        kw = " ".join(parts).strip()
+        if kw:
+            defs.append({"kw": kw, "stations": stations, "nots": nots,
+                         "times": times, "force": force,
+                         "suppress": suppress})
+    return defs, global_nots
+
+
+def keyword_hit(d, global_nots, text, station, air):
+    """1エピソードがキーワード定義 d にマッチするか。
+    text: タイトル・出演者・番組説明を連結したもの。air: 放送開始(datetime|None)"""
+    if any(ng in text for ng in global_nots):
+        return False
+    if d["stations"] is not None and station not in d["stations"]:
+        return False
+    if d["kw"] not in text:
+        return False
+    if any(ng in text for ng in d["nots"]):
+        return False
+    if d["times"] and air is not None:
+        t = air.hour * 60 + air.minute
+        def _in(r):
+            a, b = r
+            return (a <= t < b) if a <= b else (t >= a or t < b)
+        if not any(_in(r) for r in d["times"]):
+            return False
+    return True
+
+
 def main():
     conf = load_conf(CONF_PATH)
     # 録音スクリプト群と同様、EXTRA_PATH のツール(自前ビルドの
@@ -529,17 +614,61 @@ def main():
         print(f"番組別フィード: {len(program_feeds)}番組 "
               f"(一覧は {base_url}/index.html)")
 
+    # キーワード別フィード(keywords.txt の各行ごと)
+    # 番組がいくつ当たるかに関係なく、録音が1件以上ある行はすべて作る
+    # (今は1番組でも、将来その語を含む別番組を録れば自動でそこに加わる)。
+    # PODCAST_KEYWORD_FEEDS="no" で作らない。行に nofeed を書けばその行だけ作らない。
+    # 1つのエピソードが複数のキーワードに当たれば、それぞれのフィードに入る
+    # (予約は先にマッチした行だけだが、フィードは「この語を含む回すべて」)
+    kw_mode = conf.get("PODCAST_KEYWORD_FEEDS", "yes").lower()
+    keyword_feeds = []
+    made = set()
+    if kw_mode != "no":
+        kw_path = Path(conf.get("KEYWORD_FILE") or BASE_DIR / "keywords.txt")
+        st_path = Path(os.environ.get("FMREC_STATIONS",
+                                      BASE_DIR / "stations.conf"))
+        defs, gnots = load_keyword_feeds(kw_path, st_path)
+        texts = []
+        for p, meta in files_meta:
+            texts.append((f"{meta['title']} {meta['artist']} {meta['comment']}",
+                          meta["album"] or "", parse_air_datetime(p.name)))
+        for d in defs:
+            if d["suppress"]:
+                continue
+            items = [it for it, (tx, stn, air) in zip(all_items, texts)
+                     if keyword_hit(d, gnots, tx, stn, air)]
+            if not items:
+                continue
+            safe = re.sub(r'[^\w\-]', '_', d["kw"]).strip("_")[:80] or "kw"
+            fname = f"feed_k_{safe}.xml"
+            if fname in made:      # 同じ語の行が複数(局違い等)なら最初の行
+                continue
+            made.add(fname)
+            (out_dir / fname).write_text(
+                build_feed(f"{d['kw']}(キーワード)", base_url, items,
+                           img_main), encoding="utf-8")
+            keyword_feeds.append((d["kw"], fname, len(items)))
+        if keyword_feeds:
+            print(f"キーワード別フィード: {len(keyword_feeds)}件")
+    # keywords.txt から消えた(または条件を外れた)キーワードの古いフィードを削除
+    for old in out_dir.glob("feed_k_*.xml"):
+        if old.name not in made:
+            try:
+                old.unlink()
+            except OSError:
+                pass
+
     # 購読用の一覧ページ(index.html)。スマホのブラウザで開き、
     # 「Podcastで購読」リンクをタップすると純正Podcastアプリに登録できる
     write_index(out_dir, base_url, feed_title,
                 [("すべて", "feed.xml", len(all_items)),
                  ("FM録音のみ", "feed_fm.xml", len(fm_items)),
                  ("radiko録音のみ", "feed_radiko.xml", len(radiko_items))],
-                station_feeds, program_feeds)
+                station_feeds, program_feeds, keyword_feeds)
 
 
 def write_index(out_dir, base_url, feed_title, main_feeds, station_feeds,
-                program_feeds):
+                program_feeds, keyword_feeds=()):
     """フィード一覧の index.html を生成する。"""
     def podcast_link(fname):
         # podcast:// スキームは iOS/macOS の純正Podcastアプリを直接開く
@@ -588,6 +717,7 @@ button.mini{{background:#888;color:#fff;border:0;padding:.15em .6em;border-radiu
 <h1>{escape(feed_title)}</h1>
 <p>「Podcastで購読」をタップすると純正Podcastアプリに登録されます。</p>
 {section("まとめて聴く", main_feeds)}
+{section("キーワード別", keyword_feeds)}
 {section("番組別", sorted(program_feeds))}
 {section("放送局別", sorted(station_feeds))}
 

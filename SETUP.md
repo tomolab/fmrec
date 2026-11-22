@@ -207,10 +207,13 @@ ffprobe /tmp/test.wav     # 48kHz / 2ch / 約10秒 なら復調OK
 ## 5. ファイルの配置
 
 ```bash
-mkdir -p ~/fmrec && cd ~/fmrec
-# 一式をここにコピーしてから
-chmod +x *.sh *.py
+cd ~ && git clone https://github.com/tomolab/fmrec.git
+cd ~/fmrec
+chmod +x *.sh *.py      # git clone なら通常は不要(実行ビット付きで取得される)
 ```
+
+`install.sh` を使う場合は、ここで `./install.sh` を実行すれば 2章のパッケージ導入と
+6章以降の設定ファイル雛形作成までまとめて行えます。
 
 主なファイル:
 

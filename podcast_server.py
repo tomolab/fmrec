@@ -62,6 +62,8 @@ class RangeHandler(SimpleHTTPRequestHandler):
     def _check_access(self):
         """認証・秘匿パスの検査。通過なら True、拒否なら応答済みで False。
         通過時は self.path から秘匿パスを剥がして通常の解決に渡す。"""
+        # ログ用に、秘匿パスを剥がす前の元のパスを控える
+        self._orig_path = self.path
         # 秘匿パス: 指定があれば、そのプレフィックスで始まらないURLは404
         if self.url_prefix:
             if self.path == self.url_prefix:
@@ -291,8 +293,29 @@ class RangeHandler(SimpleHTTPRequestHandler):
         super().send_response(*a, **k)
 
     def log_message(self, fmt, *args):
-        # 静かめのログ(エラーのみ標準エラーへ)
+        # 通常のアクセスログは出さない(エラーは log_request で出す)
         pass
+
+    def log_request(self, code="-", size="-"):
+        # 400番台以上の応答だけ、パスとクライアントを標準エラーへ出す
+        # (systemd 運用なら journalctl -u fmrec-podcast で見える)。
+        # 端末ごとに 404/401 になる原因の切り分け用。認証ヘッダは出さない
+        try:
+            c = int(getattr(code, "value", code))
+        except (TypeError, ValueError):
+            return
+        if c < 400:
+            return
+        path = getattr(self, "_orig_path", None) or self.path
+        if self.url_prefix and path.startswith(self.url_prefix):
+            path = "/<秘匿パス>" + path[len(self.url_prefix):]
+        ua = self.headers.get("User-Agent", "-") if self.headers else "-"
+        fwd = self.headers.get("X-Forwarded-For", "") if self.headers else ""
+        client = fwd or self.client_address[0]
+        auth = "認証あり" if self.headers and self.headers.get("Authorization") else "認証なし"
+        sys.stderr.write(f"{self.log_date_time_string()} {c} "
+                         f"{self.command} {path} [{client}] [{auth}] UA={ua}\n")
+        sys.stderr.flush()
 
 
 def main():

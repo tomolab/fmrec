@@ -184,6 +184,11 @@ PODCAST_SPLIT_BY_STATION="yes"
 # Podcastには1本だけ出す(FM優先、FMが途中切れならradiko)。
 # no にすると両方を別エピソードとして出す。
 PODCAST_DEDUP="yes"
+
+# キーワード別フィード(feed_k_<キーワード>.xml)。keywords.txt の各行について、
+# その語を含む回(タイトル・出演者・番組説明)を集めたフィードを作る(yes/no)。
+# 行に nofeed を書けばその行だけ作らない
+PODCAST_KEYWORD_FEEDS="yes"
 # 録音完了時にフィードを自動更新するか(no で無効)。
 # systemdタイマーでも定期更新するので、no にしてタイマーだけに
 # 任せることもできる。

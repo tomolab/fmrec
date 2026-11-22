@@ -146,6 +146,8 @@ def load_keywords(path):
       !放送休止                         ← 全キーワード共通の除外(グローバルNOT)
       基礎英語 once                     ← 同じ放送日に複数回あれば最初の1回だけ
       基礎英語 time=06:00-07:00        ← 開始時刻がこの時間帯の放送だけ
+      武田砂鉄 feed / ... nofeed       ← キーワード別Podcastフィードの強制作成/抑止
+                                         (make_podcast.py用。予約には影響しない)
       JUNK                              ← 全局対象(従来通り)
     戻り値: (keywords, global_nots)
       keywords: [(キーワード, 局指定set or None, 除外語list, once,
@@ -179,6 +181,10 @@ def load_keywords(path):
                             if s.strip()}
             elif tok.startswith("-") and len(tok) > 1:
                 nots.append(tok[1:])
+            elif tok.lower() in ("feed", "nofeed"):
+                # Podcastのキーワード別フィード指定(make_podcast.py が使う)。
+                # 予約には関係しないので読み飛ばす
+                pass
             elif tok.lower() == "once":
                 # 1日1回: 同じタイトルの番組が同じ放送日に複数回ある(再放送)
                 # 場合、最初の1回だけ予約する
