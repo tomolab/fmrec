@@ -33,12 +33,28 @@ tuner_type() {   # $1: tuner番号 → shark / airspy
     local t="${tuner_types[$1]:-shark}"
     echo "${t}"
 }
+# tuner番号 → ALSA_DEVS の何番目か。ALSA_DEVS を radioSHARK の台数ぶんだけ
+# 書く場合(例: TUNER_TYPES="airspy shark", ALSA_DEVS 1つ)は、そのチューナーより
+# 前にある shark の数。全チューナー数ぶん書いている旧来の場合は tuner番号そのもの
+alsa_of() {
+    local t="$1" i n=0
+    if [ "${#tuner_types[@]}" -gt "${#alsa_devs[@]}" ]; then
+        for (( i = 0; i < t; i++ )); do
+            [ "$(tuner_type "$i")" = "shark" ] && n=$(( n + 1 ))
+        done
+        echo "${alsa_devs[$n]:-}"
+    else
+        echo "${alsa_devs[$t]:-}"
+    fi
+}
 # tuner番号に対応する録音プロセスのPIDを返す
 tuner_pids() {
     local i="$1"
     if [ "$(tuner_type "$i")" = "shark" ]; then
         # コマンドライン先頭が arecord のプロセスに限定(誤マッチ防止)
-        pgrep -f "^arecord .*${alsa_devs[$i]}" || true
+        local dev
+        dev="$(alsa_of "$i")"
+        [ -n "${dev}" ] && pgrep -f "^arecord .*${dev}" || true
     else
         # SDR: プロセス名の完全一致で airspy-fmradion を探す。
         # 複数SDRの区別は現状不可(1台運用を想定)
@@ -48,7 +64,7 @@ tuner_pids() {
 tuner_label() {
     local i="$1"
     if [ "$(tuner_type "$i")" = "shark" ]; then
-        echo "${alsa_devs[$i]}"
+        alsa_of "$i"
     else
         echo "$(tuner_type "$i") SDR"
     fi

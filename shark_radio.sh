@@ -45,15 +45,27 @@ station_name="${6}"
 start_ts="${7:-}"
 amfm="FM"
 
-# tuner番号からデバイスを引く
-read -ra radio_devs <<< "${RADIO_DEVS}"
-read -ra alsa_devs  <<< "${ALSA_DEVS}"
-if [ "${tuner}" -ge "${#radio_devs[@]}" ]; then
-    echo "tuner番号が不正です: ${tuner}" >&2
+# tuner番号からデバイスを引く。
+# RADIO_DEVS / ALSA_DEVS は radioSHARK の台数ぶんだけ並べる書き方(推奨)と、
+# 全チューナー数ぶん並べる旧来の書き方の両方に対応する。
+# 例: TUNER_TYPES="airspy shark", RADIO_DEVS="/dev/radio0"
+#     → tuner1 は「shark の 0台目」= /dev/radio0
+read -ra radio_devs <<< "${RADIO_DEVS:-/dev/radio0}"
+read -ra alsa_devs  <<< "${ALSA_DEVS:-}"
+read -ra tuner_types <<< "${TUNER_TYPES:-}"
+dev_idx="${tuner}"
+if [ "${#tuner_types[@]}" -gt "${#radio_devs[@]}" ]; then
+    dev_idx=0
+    for (( i = 0; i < tuner; i++ )); do
+        [ "${tuner_types[$i]:-shark}" = "shark" ] && dev_idx=$(( dev_idx + 1 ))
+    done
+fi
+if [ "${dev_idx}" -ge "${#radio_devs[@]}" ]; then
+    echo "tuner番号が不正です: ${tuner} (RADIO_DEVS の数が足りません)" >&2
     exit 1
 fi
-shark_no="${radio_devs[$tuner]}"
-alsa_dev="${alsa_devs[$tuner]}"
+shark_no="${radio_devs[$dev_idx]}"
+alsa_dev="${alsa_devs[$dev_idx]:-}"
 
 # --- ALSA自動ペアリング ---
 # /dev/radioN と同一のUSB物理デバイスに属するALSAカードをsysfsから特定する。

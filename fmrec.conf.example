@@ -17,7 +17,8 @@ TUNER_TYPES="airspy"
 #TUNER_TYPES="shark"
 
 # radioSHARK2 を使う場合の定義(TUNER_TYPES に shark がある場合のみ必要)。
-# 空白区切りで shark の台数ぶん並べる(1台なら1つ)。
+# 空白区切りで shark の台数ぶん並べる(1台なら1つ)。TUNER_TYPES の中の shark に
+# 前から順に対応する(TUNER_TYPES="airspy shark" なら tuner1 が1つ目のデバイス)。
 # ALSA のカード名は arecord -l で確認(2台目は radioSHARK_1 などになる)
 #RADIO_DEVS="/dev/radio0"
 #ALSA_DEVS="hw:CARD=radioSHARK,DEV=0"

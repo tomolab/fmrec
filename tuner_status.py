@@ -172,11 +172,21 @@ def main():
     fmradion_procs = pgrep("^airspy-fmradion")
     radiko_procs = pgrep("radiko_live.sh")
 
+    def alsa_of(t):
+        """tuner番号 → ALSAデバイス。ALSA_DEVS を radioSHARK の台数ぶんだけ
+        書く場合はそのチューナーより前の shark の数で引く(旧来の全チューナー
+        数ぶんの書き方なら tuner番号そのもの)"""
+        if len(tuner_types) > len(alsa_devs):
+            i = sum(1 for x in tuner_types[:t] if x == "shark")
+        else:
+            i = t
+        return alsa_devs[i] if i < len(alsa_devs) else ""
+
     def tuner_recording(t, t_type):
         """tuner t が実際に録音中か(プロセスベース)"""
         if t_type == "shark":
-            if t < len(alsa_devs):
-                dev = alsa_devs[t]
+            dev = alsa_of(t)
+            if dev:
                 return any(dev in p for p in arecord_procs)
             return False
         else:  # airspy等のSDR
