@@ -4,11 +4,15 @@
 
 ## 全体像
 
+```mermaid
+flowchart LR
+    A["録音が終わる<br>m4a"] --> P["フィードと画面を作る<br>make_podcast.py"]
+    P --> V["配信する<br>podcast_server.py"]
+    V --> N["家の中 / Tailscale<br>Funnel(認証つき)"]
+    N --> C["Podcast アプリ<br>ブラウザ"]
 ```
-録音(m4a) → make_podcast.py がRSS生成(feed.xml)
-          → HTTPサーバーが録音とfeed.xmlを配信
-          → スマホのPodcastアプリでfeed.xmlを購読
-```
+
+フィードは録音が終わるたびに更新されます。取りこぼしに備えて15分ごとにも作り直します。
 
 ## 1. 設定(fmrec.conf)
 
