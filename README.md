@@ -9,6 +9,10 @@ Linux(Ubuntu / Raspberry Pi)向け。個人利用を目的とした自作ツー�
 
 ---
 
+<img src="images/guide.png" width="250" alt="番組表から予約"> <img src="images/live.png" width="250" alt="ライブで聴く"> <img src="images/podcast.png" width="250" alt="Podcastで購読">
+
+番組表からの予約、ライブ再生、Podcast の購読(画面は架空の局と番組を入れた見本)
+
 ## 主な機能
 
 - **番組表検索と自動予約** — キーワードにマッチする番組を`at`で自動予約
@@ -30,10 +34,13 @@ Linux(Ubuntu / Raspberry Pi)向け。個人利用を目的とした自作ツー�
 - **番組情報の埋め込み** — 番組内容・出演者をファイルのメタデータに記録し、Podcastの
   説明欄に表示
 - **Podcast配信** — RSSフィードを自動生成し、Range対応の軽量サーバーで配信。
-  番組ごと・キーワード(出演者名など)ごとのフィードを自動作成、FM/radikoの重複を排除、放送日時の新しい順に整列。
-  Tailscale Funnel + Basic認証で、音声を外部サーバーに置かずに外出先から聴ける
+  番組ごと・キーワード(出演者名など)ごとのフィードを自動作成し、
+  FM/radikoの重複を排除して放送日時の新しい順に並べる。Tailscale Funnel + Basic認証で、音声を外部サーバーに置かずに外出先から聴ける
+- **ライブで聴く** — 空いているチューナーで放送中の FM をブラウザで聴ける。録音中の番組は
+  最初からも聴ける。予約の時刻が来ると録音が優先される
 - **ブラウザから操作** — 配信ページ(index.html)の番組表から1回だけ・毎週の録音予約や
-  取り消し、キーワード編集・予約一覧の確認・フィード再生成ができる
+  取り消し、キーワード編集・予約と録音状況の確認・フィード再生成ができる。予約された理由
+  (どのキーワードに当たったか)も表示
 
 ---
 
@@ -41,7 +48,7 @@ Linux(Ubuntu / Raspberry Pi)向け。個人利用を目的とした自作ツー�
 
 ```
  systemdタイマー(毎日) → schedule_programs.py
-                          ├ radiko番組表XMLを取得(今日+明日)
+                          ├ radiko番組表XMLを取得(既定で7日分)
                           ├ keywords.txt でタイトル・出演者・番組内容を検索
                           └ マッチした番組を at で録音予約
                                 ↓ 番組開始の少し前に起動
@@ -68,8 +75,8 @@ Linux(Ubuntu / Raspberry Pi)向け。個人利用を目的とした自作ツー�
 | ドキュメント | 内容 |
 |---|---|
 | **SETUP.md** | インストールマニュアル(ゼロから配信開始まで、Airspy含む) |
-| **USAGE.md** | 日々の使い方(録音予約・停止・再録音・Podcast購読) |
-| **CONFIG.md** | 設定ファイルの全項目リファレンス |
+| **USAGE.md** | 日々の使い方(予約・番組表・ライブ・停止・録り直し・Podcast) |
+| **CONFIG.md** | 設定ファイルの全項目と、変更の反映のしかた |
 | **PODCAST.md** | Podcast配信とスマホでの視聴、外出先からの視聴(Tailscale) |
 | **TROUBLESHOOTING.md** | よくある問題と対処 |
 | systemd/INSTALL.md | systemdでの常駐化・自動実行の設定 |
@@ -82,7 +89,7 @@ Linux(Ubuntu / Raspberry Pi)向け。個人利用を目的とした自作ツー�
 - Linux(Ubuntu 20.04.6 LTS / Python 3.8 で動作確認。22.04 以降や Raspberry Pi OS も想定)
 - Python 3.8 以上
 - FM受信機(電波録音を使う場合): Airspy Mini(SDR、高音質)または radioSHARK2 USBチューナー。併用も可
-- 以下のコマンド: `at`, `ffmpeg`, `curl`
+- 以下のコマンド: `at`, `ffmpeg`, `curl`(Airspy では `mbuffer` も推奨)
 - Airspy を使う場合: [airspy-fmradion](https://github.com/jj1bdx/airspy-fmradion)(`install_sdr.sh` でビルド)
 - radioSHARK2 を使う場合: `arecord`(alsa-utils), `radio`(radioSHARK制御)
 - radikoタイムフリー取得を使う場合: [rec_radiko_ts](https://github.com/uru2/rec_radiko_ts)
@@ -149,6 +156,7 @@ nano keywords.txt      # 録りたい番組名
 | `fmrec.conf` | 共通設定(要編集。`.example` からコピー) |
 | `stations.conf` | 受信局の定義(局ID・周波数・録音方式) |
 | `keywords.txt` | 録りたい番組・出演者のキーワード |
+| `manual.txt` | 1回だけの録音・取消(番組表のボタンが書く。自動生成) |
 
 ### その他
 
@@ -156,6 +164,7 @@ nano keywords.txt      # 録りたい番組名
 |---|---|
 | `systemd/` | systemdユニット(自動実行・常駐) |
 | `registered.log` | 予約台帳(自動生成。編集不要) |
+| `guide_cache.json` | 番組表の控え(自動生成。番組表タブが表示する) |
 | 診断スクリプト各種 | `check_tuners.sh`, `radiko_debug.sh` ほか |
 
 ---

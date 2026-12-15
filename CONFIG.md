@@ -1,60 +1,96 @@
 # CONFIG — 設定リファレンス
 
-設定ファイルは3つです。
+| ファイル | 内容 | 書き換えたあと |
+|---|---|---|
+| [`fmrec.conf`](#fmrecconf) | 共通設定(全スクリプトが読む) | [反映のしかた](#変更を反映する) |
+| [`stations.conf`](#stationsconf) | 受信する局 | 予約を更新する |
+| [`keywords.txt`](#keywordstxt) | 録りたい番組のキーワード | 予約を更新する |
+| [`manual.txt`](#manualtxt) | 1回だけの録音・取消(番組表のボタンが書く) | 予約を更新する |
 
-- `fmrec.conf` — 共通設定(全スクリプトが読む)
-- `stations.conf` — 受信局の定義
-- `keywords.txt` — 録りたい番組のキーワード
+「予約を更新する」は `./schedule_programs.py` の実行です。キーワードタブの
+「保存して予約を更新」でも同じです。何もしなくても毎朝5時に反映されます。
 
 ---
 
 ## fmrec.conf
 
-書式は `KEY="value"`(シェル互換)。1行1設定。行末コメント(`# ...`)は使用可能です。
+`fmrec.conf.example` をコピーして使います。書式は `KEY="value"`(シェル互換)で、1行に1つ。
+`=` の前後に空白は入れません。行の後ろに ` # コメント` を書けます。
+
+### 変更を反映する
+
+| 変えた設定 | すること |
+|---|---|
+| 録音のしかた(`SDR_*` など) | 何もしない(次の録音から効く) |
+| チューナー、`LEAD_SECONDS`、`EXTRA_MINUTES` など予約の中身 | `./schedule_programs.py --reset` |
+| `PODCAST_BASE_URL`、フィードの設定 | `./make_podcast.py` |
+| `PODCAST_PORT`、認証、秘匿パス、`LIVE_*` | `sudo systemctl restart fmrec-podcast.service`(ライブで聴いている人の再生は止まる) |
 
 ### 基本
 
 | キー | 既定 | 説明 |
 |---|---|---|
-| `OUTPUT_DIR` | — | 録音ファイルの保存先ディレクトリ |
-| `RECORD_SCRIPT` | — | `shark_radio.sh` のフルパス(at予約がこれを起動) |
-| `RADIO_DEVS` | `/dev/radio0` | チューナーのデバイス(空白区切り、番号順) |
-| `TUNER_PRIORITY` | (番号順) | 指定なし局の自動割当で試すチューナーの順序(例: `"2 0 1"` でAirspy優先)。**設定すると tuner=N の温存(他局除外)は行わない**。専用局との衝突は keywords.txt の行順で解決(専用局を上に) |
-| `ALSA_DEVS` | — | 各チューナーのALSAカード名(空白区切り、`RADIO_DEVS`と同順) |
-| `AREA` | — | radikoエリアコード(東京=`JP13`)。`"auto"`で接続元IPから自動判定 |
-| `KEYWORD_FILE` | (同ディレクトリの keywords.txt) | キーワードファイルのパス |
+| `OUTPUT_DIR` | — | **必須**。録音と配信ファイルの保存先 |
+| `AREA` | — | **必須**。radiko のエリアコード(東京=`JP13`)。`"auto"` で接続元から自動判定 |
+| `KEYWORD_FILE` | (同じフォルダの keywords.txt) | キーワードファイルのパス |
+| `GUIDE_DAYS` | `7` | 番組表を何日先まで取得して予約するか(1〜7)。番組の変更は毎日の更新で反映される |
+| `RECORD_ONAIR` | `yes` | 放送中の番組が当たったとき、途中から録るか |
+| `EXTRA_PATH` | — | ffmpeg などが `/usr/bin` 以外にあるとき、そのフォルダ。systemd や at からの実行では `~/bin` などが探されないため必要になる |
 
-`ALSA_DEVS` の例: `"hw:CARD=radioSHARK,DEV=0 hw:CARD=radioSHARK_1,DEV=0"`
-カード名は `arecord -l` で確認できます。ALSA名で指定するため、USBの認識順が
-入れ替わっても正しいチューナーが選ばれます。
-
-### タイミング
+### チューナー
 
 | キー | 既定 | 説明 |
 |---|---|---|
-| `LEAD_SECONDS` | `60` | 番組開始の何秒前に録音ジョブを起動するか |
-| `PRE_ROLL_SECONDS` | `5` | 番組開始の何秒前から実際に録音を始めるか(前番組の混入許容) |
-| `MERGE_BRIDGE_MAX_MINUTES` | `20` | FM 録音で、同じ番組の間に別番組が挟まる「箱番組」を間ごと1本に録る、挟まる区間の上限(分)。前半が30分以上の番組だけが対象 |
-| `HANDOFF_LEAD_SECONDS` | `5` | 同一局の連続番組を**1台で引き継ぐ場合**に、前番組が定刻の何秒前に録音を終えるか(空きチューナーがあれば引き継ぎ自体が起きない) |
-| `HANDOFF_START_SECONDS` | `0` | 同上で、次番組が定刻の何秒前から録音を始めるか(頭欠け対策。差が解放・初期化の猶予) |
-| `CROSS_HANDOFF_LEAD_SECONDS` / `CROSS_HANDOFF_START_SECONDS` | (上と同じ) | **別局**への引き継ぎ用。周波数の切り替えが挟まるため大きめにできる |
-| `SDR_HANDOFF_LEAD_SECONDS` / `SDR_HANDOFF_START_SECONDS` | (共通値) | SDR用の個別値。Airspyは終了処理に時間がかかるため大きめ(例 15/6)にできる |
-| `SDR_KILL_GRACE_SECONDS` | `3` | 録音終了時、TERMで終わらないfmradionを強制終了するまでの猶予秒(ハング対策) |
-| `SDR_FADEIN_SECONDS` | `0.3` | 録音冒頭のフェードイン秒数(起動直後のクリップノイズ対策。0で無効) |
-| `SDR_SERIALS` | (空) | Airspy を2台以上使うときのシリアル番号(空白区切り、TUNER_TYPES の airspy に前から順に対応)。1台なら不要 |
-| `SDR_START_CHECK_SECONDS` | `20` | 受信開始からこの秒数たっても Airspy から音声が出なければ中断し、USB リセットして残り時間で1回だけ録り直す |
-| `SDR_AUTO_USBRESET` | `yes` | 録音失敗時にAirspyをUSBリセットして自動復旧を試みる(ハング対策。sdr_usbreset.py使用) |
-| `SHORT_FAIL_RATIO` | `0.5` | 正常終了なのに実測が予定時間のこの割合未満なら録音失敗扱い(途中でストリームが止まった検出)。ファイルは `failed/` に退避。手動停止は対象外。FM/SDR共通 |
-| `RADIKO_DELAY_SECONDS` | `20` | radikoライブ録音の遅延補償。配信遅延分だけ録音窓を後ろへずらす(radikoのみ) |
-| `EXTRA_MINUTES` | `1` | 番組終了後に余分に録る分数 |
-| `RECORD_ONAIR` | `yes` | 放送中の番組がヒットしたとき途中から即録音するか(`no`で次回以降のみ) |
-| `GUIDE_DAYS` | `7` | 番組表を何日分先まで取得して予約するか(1〜7)。番組表の変更は毎日の実行で自動同期される |
+| `TUNER_TYPES` | (すべて `shark`) | チューナーの種類を番号順に空白区切りで。`airspy`=Airspy、`shark`=radioSHARK2。例: `"airspy shark"` なら tuner0 が Airspy |
+| `TUNER_PRIORITY` | (番号順) | 指定のない局に割り当てる順番。例: `"1 0"`。**設定すると `tuner=N` の専用機も、空いていれば他の局に使う**。専用局と重なる時間は避け、それでも足りなければ keywords.txt の上の行が優先 |
+| `RADIO_DEVS` | `/dev/radio0` | radioSHARK2 のデバイス(空白区切り)。`TUNER_TYPES` の shark に前から順に対応 |
+| `ALSA_DEVS` | — | radioSHARK2 の録音デバイス(`RADIO_DEVS` と同じ順)。例: `"hw:CARD=radioSHARK,DEV=0"`。名前は `arecord -l` で確認 |
+| `RECORD_SCRIPT` | — | `shark_radio.sh` のフルパス。radioSHARK2 を使うときだけ必要 |
 
-### 実行環境
+### Airspy(SDR)
+
+`TUNER_TYPES` に `airspy` があるときに使います。調整のしかたは SDR.md。
 
 | キー | 既定 | 説明 |
 |---|---|---|
-| `EXTRA_PATH` | — | ffmpeg等が `/usr/bin` 以外にある場合そのディレクトリ。cron/systemd経由では`~/bin`等がPATHに入らないため必須になることが多い |
+| `SDR_RECORD_SCRIPT` | — | **必須**。`sdr_radio.sh` のフルパス |
+| `SDR_FMRADION` | `airspy-fmradion` | airspy-fmradion のパス(PATH にあれば省略可) |
+| `SDR_DEVICE_TYPE` | `airspy` | 受信機の種類(`airspy` / `rtlsdr` / `airspyhf`)。動作を確認したのは airspy |
+| `SDR_DEVICE_CONF` | — | 共通のゲイン。例: `"lgain=5,mgain=3,vgain=5"`。局ごとの値は stations.conf の `sdr=` |
+| `SDR_SAMPLE_RATE` | `3000000` | 受信のサンプルレート。Airspy Mini は `3000000` を推奨(`6000000` は処理落ちで雑音になりやすい)。R2 は `10000000` |
+| `SDR_MULTIPATH` | `288` | 反射波によるひずみを減らすフィルタの段数。`0` で無効。遠い局では逆効果 |
+| `SDR_AUDIO_CODEC` | `aac` | `aac` か `flac`(劣化なし、ファイルは大きい。拡張子はどちらも `.m4a`) |
+| `SDR_AAC_BITRATE` | `256k` | AAC の音質 |
+| `SDR_FADEIN_SECONDS` | `0.3` | 録音冒頭のフェードイン(起動直後の「プチッ」対策)。`0` で無効 |
+| `SDR_SERIALS` | — | Airspy を2台以上使うときのシリアル番号(空白区切り、airspy に前から順に対応)。1台なら不要 |
+| `SDR_START_CHECK_SECONDS` | `20` | この秒数たっても音が出なければ中断し、USB リセットして1回だけ録り直す |
+| `SDR_AUTO_USBRESET` | `yes` | 録音に失敗したとき USB リセットで復旧を試みる |
+| `SDR_KILL_GRACE_SECONDS` | `3` | 終了しない airspy-fmradion を強制終了するまでの秒数。引き継ぎの `LEAD` より小さくする |
+| `SDR_VERBOSE` | `no` | `yes` で airspy-fmradion の警告をログに残す(雑音の切り分け用) |
+| `SDR_FMRADION_OPTS` | — | airspy-fmradion に渡す追加の引数(上級者向け) |
+
+### 録音の時刻
+
+| キー | 既定 | 説明 |
+|---|---|---|
+| `LEAD_SECONDS` | `60` | 番組の何秒前に録音の準備を始めるか |
+| `PRE_ROLL_SECONDS` | `5` | 番組の何秒前から録るか |
+| `EXTRA_MINUTES` | `1` | 番組の終わりから余分に録る分数 |
+| `RADIKO_DELAY_SECONDS` | `20` | radiko の配信の遅れを補う秒数。頭に前の番組が長く入るなら増やし、本編の頭が欠けるなら減らす(SETUP.md 6章) |
+| `MERGE_BRIDGE_MAX_MINUTES` | `20` | FM で、同じ番組の間に挟まる別番組がこの分数以内なら1本に録る。前半が30分以上の番組だけが対象。`0` でしない |
+| `SHORT_FAIL_RATIO` | `0.5` | 実際の長さが予定のこの割合より短ければ失敗とし、`failed/` に移す。手動で止めたものは対象外 |
+
+**引き継ぎ**(続く番組を1台で録るとき)の秒数です。空いているチューナーがあれば起きません。
+
+| キー | 既定 | 説明 |
+|---|---|---|
+| `HANDOFF_LEAD_SECONDS` | `5` | 前の番組を、定刻の何秒前に終えるか |
+| `HANDOFF_START_SECONDS` | `0` | 次の番組を、定刻の何秒前から録るか |
+| `SDR_HANDOFF_LEAD_SECONDS` / `SDR_HANDOFF_START_SECONDS` | (上と同じ) | Airspy 用 |
+| `CROSS_HANDOFF_LEAD_SECONDS` / `CROSS_HANDOFF_START_SECONDS` | Airspy は `SDR_HANDOFF_*`、radioSHARK2 は `HANDOFF_*` と同じ | 別の局へ引き継ぐとき用 |
+
+次の番組の頭が欠けるなら `START` を増やし、`LEAD` も同じだけ増やします。差がチューナーの
+切り替えに使える時間です。
 
 ### radiko連携(任意。空なら電波録音のみで動作)
 
@@ -94,7 +130,20 @@
 | `PODCAST_DEDUP` | `yes` | FMとradikoの二重録音を統合フィードで1本にまとめるか |
 | `PODCAST_KEYWORD_FEEDS` | `yes` | キーワード別フィード(feed_k_*.xml)を keywords.txt の全行について作るか。行に `nofeed` を書くとその行だけ作らない |
 | `PODCAST_ICON_FONT` | (自動検出) | キーワード別フィードのアイコンを描く日本語フォント(.ttf/.otf/.ttc)。省略時は Noto Sans CJK などを探す |
+| `PODCAST_IMAGE` | (自動) | カバー画像を1枚だけ指定するとき。ファイル名(OUTPUT_DIR の中)か URL |
 | `PODCAST_AUTO_FEED` | `yes` | 録音完了時にフィードを自動更新するか |
+
+**`PODCAST_BASE_URL` は最重要です。** 誤っているとスマホで再生できません。
+
+- 家の中だけなら `http://<このマシンのIP>:8080`(`ip -4 addr` で確認)か
+  `http://<マシン名>.local:8080`。IP はルーターの再起動で変わることがあります
+- 外出先でも聴くなら Tailscale の名前にします(PODCAST.md)
+- 変えたら `./make_podcast.py` を実行し、スマホで購読し直します
+
+`PODCAST_DEDUP="yes"` のとき、統合フィード(feed.xml)では FM と radiko の重複を1本に
+まとめます。ふだんは FM を使い、FM が途中で切れて radiko より短いときは radiko を使います。
+FM の1本にまとめた録音が、分かれた radiko の録音の代わりになります。`feed_radiko.xml` には
+radiko の録音がすべて残ります。
 
 ### ライブで聴く(任意。index.html の「聴く」タブ)
 
@@ -110,20 +159,6 @@
 | `LIVE_IDLE_MINUTES` | `3` | 誰も聴いていない状態がこの分数続いたら止める(0 で止めない) |
 | `LISTEN_ONLY_TUNERS` | (なし) | 録音に使わず「聴く」専用にするチューナー番号。stations.conf の `tuner=N` で明示した局だけは録る |
 
-**PODCAST_BASE_URL は最重要**。ここが誤っているとスマホで再生できません。
-
-- LAN内なら `http://<このマシンのIP>:8080` にします(`ip -4 addr`で確認)。
-- `raspberrypi.local` のようなmDNS名は環境により解決できないことがあります。
-- IPはルーター再起動で変わりうるため、変わったら直して`make_podcast.py`を再実行。
-- 外出先からも聴くなら Tailscale 経由の名前を使います(PODCAST.md)。
-
-`PODCAST_DEDUP="yes"` のとき、統合フィード(feed.xml)では:
-
-- 同じ番組のFM録音とradiko録音があればFMを優先(FMが途中切れならradiko)。
-- FM連結版(例3時間)がカバーする時間帯のradiko分割版(例1時間×3)は除外され、
-  FM1本で代表される。
-- feed_radiko.xml には常に全radiko録音が残る。
-
 ---
 
 ## stations.conf
@@ -131,27 +166,48 @@
 1行1局。書式:
 
 ```
-<radiko局ID> <周波数MHz|-> <局名> [モード]
+<radiko局ID> <周波数MHz|-> <局名> [モード] [tuner=N|prefer=N] [sdr=...]
 ```
 
-例:
+例(tuner0 が radioSHARK2、tuner1 が Airspy の場合):
 
 ```
-FMT       80.0  TOKYO-FM    both
-JOAK-FM   82.5  NHK-FM      both
-LFR       93.0  NIPPON-HOSO both
-RN1       -     RADIONIKKEI1 radiko    # 短波局は周波数なし・radikoモード
+FMT       80.0  TOKYO-FM      both
+JOAK-FM   82.5  NHK-FM        both    prefer=1  sdr=lgain=0,mgain=2,vgain=6
+YFM       84.7  FMヨコハマ    both    tuner=1   sdr=lgain=2,mgain=8,vgain=12
+RN1       -     ラジオNIKKEI1 radiko            # 短波局は周波数なし
 ```
 
-- **局ID** — radikoの局ID。`./make_stations.py JP13` で一覧を得られます。
-- **周波数** — その地域でのFM周波数(MHz)。不明・非対応なら `-`。
-- **局名** — ファイル名やPodcastのアルバム名に使われます。空白を含めないでください。
-- **モード**(省略時 `both`):
-  - `fm` — 電波録音のみ
-  - `radiko` — radiko録音のみ(周波数不明の局・短波局向け)
-  - `both` — 電波とradikoの両方で録音(二重化)
+| 項目 | 説明 |
+|---|---|
+| 局ID | radiko の局ID。`./make_stations.py JP13` で一覧が出る |
+| 周波数 | その地域の FM の周波数(MHz)。FM で受信しない局は `-` |
+| 局名 | ファイル名や Podcast に使う。日本語可、空白は不可。**変えると局別フィードの URL も変わる** |
+| モード | 下の表。`-` の局は必ず `radiko` と書く |
+| `tuner=` `prefer=` `sdr=` | チューナーの指定と受信の調整。モードと順不同 |
 
-行末コメント(`# ...`)可。
+| モード | 録り方 |
+|---|---|
+| `both` | FM と radiko の両方(片方が失敗しても残る。おすすめ) |
+| `fm` | FM だけ。**モードを省くとこれになる** |
+| `radiko` | radiko だけ |
+
+`fm` でも、チューナーが足りないときは radiko で代わりに録ることがあります。
+行末に ` # コメント` を書けます。
+
+### チューナーの指定
+
+| 指定 | 意味 |
+|---|---|
+| なし | 空いているチューナーに自動で割り当てる |
+| `prefer=N` | できれば N で録る。埋まっていれば他のチューナー |
+| `tuner=N` | 必ず N で録る。N は他の局に使わず、空けておく(`TUNER_PRIORITY` を設定した場合を除く) |
+
+`tuner=` / `prefer=` を書いた局は、続く番組でも空いた別のチューナーに分散させず、同じ
+チューナーで引き継ぎます。音質がそろう代わりに、前の番組の終わりが数秒欠けます。
+
+`sdr=` は、その局を Airspy で録るときのゲインなどです。`SDR_DEVICE_CONF` より優先されます。
+`multipath=0`、`mono`、`filter=narrow` も書けます(SDR.md)。
 
 ### 雛形の入手(2通り)
 
@@ -192,18 +248,6 @@ JUNK
   なります。絶対に録りたい番組ほど上に書いてください(番組が複数のキーワードに
   マッチする場合は最も上の行の優先度)。
 
-### tuner= / sdr= (チューナー指定・SDR局別設定)
-
-`tuner=N` でその局のFM録音を特定チューナー専用にします(SDR等の高音質機を
-弱い局の専用機に。指定されたチューナーは他局の自動割当から外れます)。
-`prefer=N` は優先指定で、空いていればNを使い、埋まっていれば他へフォールバック
-します(他局の割当を妨げません)。`tuner=` / `prefer=` を書いた局は「その機械で
-録りたい」という指定として扱われ、連続番組でも**空きチューナーに分散させず**
-同じチューナーで引き継ぎます(音質が揃う代わりに前番組の尻が数秒欠ける)。
-指定のない局は、空きがあれば別チューナーに振り分けて欠けを避けます。
-`sdr=...` はSDRで録るときのデバイス設定(ゲイン等)で、fmrec.conf の
-SDR_DEVICE_CONF より優先されます。詳細は SDR.md。
-
 ### @局指定(サイマル放送対策)
 
 行末に `@局ID` を付けると、そのキーワードは**指定した局の番組だけ**にマッチします。
@@ -236,6 +280,10 @@ SDR_DEVICE_CONF より優先されます。詳細は SDR.md。
 !番組情報
 ```
 
+マッチ・除外とも、タイトル・出演者(pfm)・番組内容(desc)への部分一致で
+判定されます。番組紹介文(desc)にたまたま除外語が含まれる番組も除外される
+点に注意してください(除外語はタイトルに特徴的な語を選ぶのが安全です)。
+
 ### once(1日1回)
 
 再放送のある番組(NHKの語学番組など、朝と深夜に同じ回が2度放送される)は、
@@ -263,9 +311,27 @@ SDR_DEVICE_CONF より優先されます。詳細は SDR.md。
 
 `once` `@局指定` `-除外` と併用できます(順不同)。
 
-マッチ・除外とも、タイトル・出演者(pfm)・番組内容(desc)への部分一致で
-判定されます。番組紹介文(desc)にたまたま除外語が含まれる番組も除外される
-点に注意してください(除外語はタイトルに特徴的な語を選ぶのが安全です)。
+### nofeed(Podcast を作らない)
 
-注意: キーワード本体の先頭に `-` や `@` が付く番組名を録りたい場合、そのままだと
-指定と解釈されます。現状そのような番組名は稀ですが、該当したら相談してください。
+行に `nofeed` を書くと、その行のキーワード別フィード(`feed_k_<キーワード>.xml`)を
+作りません。予約には影響しません。
+
+```
+JUNK nofeed
+```
+
+> キーワードの先頭に `-` や `@` が付く番組名は、指定と解釈されるため書けません。
+
+---
+
+## manual.txt
+
+番組表の「録音」「取消」ボタンが書き込む、1回ごとの指定です。手で書いても効きます。
+
+```
+ADD  FMT_20261215170000     # キーワードに関係なく、この回を録る
+SKIP LFR_20261222043000     # キーワードに当たっても、この回は録らない
+```
+
+書式は `ADD|SKIP <局ID>_<開始時刻 YYYYMMDDHHMMSS>`。`ADD` の番組は、キーワードで予約した
+番組より優先してチューナーを使います。放送日が過ぎた行は自動で消えます。

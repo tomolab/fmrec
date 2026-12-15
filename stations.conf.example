@@ -11,7 +11,7 @@
 #           例: sdr=lgain=8,mgain=8,vgain=12                        (中程度の局)
 #               sdr=lgain=0,mgain=2,vgain=6                         (強い局)
 #               sdr=lgain=12,mgain=10,vgain=14,multipath=0,mono,filter=narrow (遠距離)
-# モード: fm=電波のみ / radiko=radikoのみ / both=両方(既定)
+# モード: fm=電波のみ / radiko=radikoのみ / both=両方(おすすめ)。省略すると fm
 #
 # 下は全国の radiko参加FM局・ワイドFM局のカタログ(親局周波数)。
 # 自分のエリアの局の行頭 # を外して使う。中継局を受信する場合は

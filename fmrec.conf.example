@@ -1,6 +1,6 @@
 # fmrec.conf : FM録音システム共通設定
 # bash からは source、Python からもこのファイルを読み込む。
-# 書式: KEY="value" (シェル互換。行内コメント不可、1行1設定)
+# 書式: KEY="value" (シェル互換。1行1設定。行の後ろに「 # コメント」を書ける)
 
 # 録音ファイルの保存先
 OUTPUT_DIR="/var/lib/fmrec/recordings"
