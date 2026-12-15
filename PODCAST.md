@@ -24,16 +24,16 @@ PODCAST_SPLIT_BY_STATION="yes"   # 局ごとの個別フィードも作る
 ## 2. 配信サーバーとフィード更新
 
 ```bash
+# 先に、各 .service の User= と ExecStart= のパスを自分の環境に直す
 sudo cp systemd/fmrec-podcast.service /etc/systemd/system/
 sudo cp systemd/fmrec-podcast-feed.service /etc/systemd/system/
 sudo cp systemd/fmrec-podcast-feed.timer /etc/systemd/system/
-# service内の User= と WorkingDirectory=(OUTPUT_DIRと同じ)を自分の環境に修正
 sudo systemctl daemon-reload
 sudo systemctl enable --now fmrec-podcast.service        # 配信サーバー
 sudo systemctl enable --now fmrec-podcast-feed.timer     # 15分ごとにRSS更新
 ```
 
-手動でRSSを作るには:
+`./install.sh --systemd` なら、パスの書き換えも含めて自動で行います。手動でRSSを作るには:
 
 ```bash
 ./make_podcast.py
@@ -45,7 +45,7 @@ sudo systemctl enable --now fmrec-podcast-feed.timer     # 15分ごとにRSS更�
 開けるのは避け、VPNのTailscaleを挟みます。無料で設定も簡単です。
 
 ```bash
-# ラズパイ側
+# fmrec を動かしているマシンで
 curl -fsSL https://tailscale.com/install.sh | sh
 sudo tailscale up
 # 表示されるTailscale上の名前(例: raspberrypi.tail1234.ts.net)を
@@ -54,11 +54,14 @@ sudo tailscale up
 ```
 
 スマホにもTailscaleアプリを入れて同じアカウントでログインすれば、
-外出先でも自宅のラズパイにVPN経由で安全にアクセスできます。
+外出先でも自宅のマシンにVPN経由で安全にアクセスできます。
 
 ## 4. スマホで購読
 
-Podcastアプリで「URLで購読 / RSSを追加」を選び、購読URLを入力:
+スマホのブラウザで `<PODCAST_BASE_URL>/index.html` を開き、「Podcast」タブで聴きたい
+フィードの「Podcastで購読」をタップします。iOS純正のPodcastアプリに登録されます。
+
+ほかのアプリでは「URLで購読 / RSSを追加」を選び、URLを入力します:
 
 ```
 http://<配信アドレス>:8080/feed.xml            # 全番組
@@ -68,18 +71,18 @@ http://<配信アドレス>:8080/feed_TOKYO-FM.xml   # 局別(SPLIT=yes時)
 対応アプリ例:
 - **AntennaPod** (Android・オープンソース・自宅サーバー向き)
 - **Pocket Casts** (iOS/Android・URL購読対応)
-- Apple Podcast は独自URL購読がやや手間なので上記が楽です
 
-以降、新しい録音は15分以内にフィードへ反映され、アプリの更新で
-自動的にスマホへダウンロードされます。
+以降、新しい録音は録音が終わるとフィードに載り、アプリが更新したときに届きます。
+フィードの種類は USAGE.md の7章を見てください。
 
 ## 注意
 
 - 私的利用の範囲での運用を前提としています。フィードや音源を
   インターネットに広く公開しないでください(Tailscale等の閉じた
   経路を使う)。
-- HTTPサーバーは最小構成(python http.server)です。認証が必要なら
-  リバースプロキシ(Caddy/nginx)でBasic認証を足せます。
+- 配信サーバー(podcast_server.py)は Basic 認証と秘匿パスに対応しています(下の「アクセス
+  制御」)。**番組表からの予約、キーワードの編集、ライブ再生は、Basic 認証を設定したときだけ
+  使えます。** 家の中だけで使う場合も、これらを使うなら設定してください。
 
 ## フィードの自動更新
 
@@ -94,10 +97,6 @@ feed.xml は2つの仕組みで自動更新されます(併用):
    録音時の即更新が何らかの理由で失敗しても、これで拾われます。
 
    ```bash
-   sudo cp fmrec-podcast-feed.service /etc/systemd/system/
-   sudo cp fmrec-podcast-feed.timer /etc/systemd/system/
-   sudo systemctl daemon-reload
-   sudo systemctl enable --now fmrec-podcast-feed.timer
    systemctl list-timers fmrec-podcast-feed.timer   # 次回実行時刻を確認
    ```
 
@@ -130,11 +129,14 @@ Funnel で公開すると URL を知った人は誰でもアクセスできる�
 
 ```bash
 # fmrec.conf
-PODCAST_AUTH_USER="tomo"
-PODCAST_AUTH_PASS="$(openssl rand -base64 18 の出力)"     # 長いランダム文字列
+PODCAST_AUTH_USER="radio"
+PODCAST_AUTH_PASS="$(openssl rand -hex 16 の出力)"        # 長いランダム文字列
 PODCAST_URL_PREFIX="$(openssl rand -hex 8 の出力)"        # 例: x9k2m4pq7r1s
 PODCAST_BASE_URL="https://radio:パスワード@<マシン名>.<tailnet>.ts.net/x9k2m4pq7r1s"
 ```
+
+パスワードは URL に入るので、`/` `+` `@` `:` を含まないもの(`openssl rand -hex 16` など)が
+扱いやすいです。`PODCAST_AUTH_USER` は自分で決めた名前にします。
 
 設定後、配信サーバーを再起動(`sudo systemctl restart fmrec-podcast`)し、フィードを
 再生成(`./make_podcast.py`)します。BASE_URL に認証情報と秘匿パスを含めておくと、
@@ -149,8 +151,10 @@ curl -s -o /dev/null -w "%{http_code}\n" https://<マシン名>.<tailnet>.ts.net
 curl -s -o /dev/null -w "%{http_code}\n" -u radio:パスワード https://<マシン名>.<tailnet>.ts.net/x9k2m4pq7r1s/feed.xml  # 200
 ```
 
-### 注意
+### 公開時の注意
 
+- **外に出すのは配信サーバーのポート(8080)だけにしてください。** 認証の無いほかの
+  サービスを Funnel で公開しないこと
 - tailnet 内から使っていた `http://…:8080` の URL は、認証を有効にすると同じく
   認証が必要になります(サーバー全体に掛かるため)。スマホは Funnel の URL に
   購読し直してください(index.html から)

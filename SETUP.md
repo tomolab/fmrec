@@ -4,8 +4,10 @@ fmrec をゼロから導入し、自動録音と Podcast 配信が動くまで�
 上から順に実行してください。Ubuntu 20.04.6 LTS(Python 3.8)で検証済みです。
 22.04 以降や Raspberry Pi OS でもほぼ同じ手順で動く想定です(相違点は各所と末尾に記載)。
 
-所要時間の目安: 基本構成(radioSHARK + radiko)で1〜2時間、SDR(Airspy)追加で
-さらに1時間程度。
+所要時間の目安: 基本構成で1〜2時間、SDR(Airspy)のビルドを含めるとさらに1時間程度。
+
+FM の受信機は **Airspy Mini** か **radioSHARK2** のどちらか1台があれば始められます。
+受信機がなくても、radiko だけで使えます(局のモードを `radiko` にします)。
 
 **スクリプトで自動化する場合**は `./install.sh`(2〜5章、11章)と `./install_sdr.sh`
 (4章)を使えます。本書は手動で進める場合と、各ステップの意味を知りたい場合の
@@ -38,13 +40,13 @@ fmrec をゼロから導入し、自動録音と Podcast 配信が動くまで�
 
 ## 1. ハードウェアの準備
 
-### radioSHARK2(基本)
+### radioSHARK2
 
 USBに接続します。2台使う場合はセルフパワーのUSBハブ推奨。
 制御用の `radio` コマンド(V4L2でチューニング)が必要です。お使いの環境に合わせて
 用意してください。
 
-### Airspy Mini(任意・高音質FM録音)
+### Airspy Mini(高音質FM録音)
 
 SMAコネクタにFMアンテナを接続します。都内で弱い局(FMヨコハマ等)を狙うなら
 屋外FM八木を目的局の送信所方向へ。連続稼働で発熱するのでヒートシンク貼付推奨。
@@ -56,16 +58,22 @@ SMAコネクタにFMアンテナを接続します。都内で弱い局(FMヨコ
 
 ```bash
 sudo apt update
-sudo apt install at alsa-utils ffmpeg curl python3 python3-pip git
+sudo apt install at alsa-utils ffmpeg curl python3 python3-pip git mbuffer fonts-noto-cjk
 sudo systemctl enable --now atd      # 予約ジョブの実行デーモン(必須)
-pip install cairosvg pillow --break-system-packages   # Podcastアイコン・局ロゴ用
+pip3 install --user cairosvg pillow      # Podcastアイコン・局ロゴ用
 ```
+
+`pip3` が `externally-managed-environment` と出して止まる環境(Raspberry Pi OS Bookworm、
+Ubuntu 23.04 以降)では、`--break-system-packages` を付けます。Ubuntu 20.04 の標準の pip には
+このオプションが無いので、付けるとエラーになります。
 
 | パッケージ | 用途 |
 |---|---|
 | at / atd | 番組ごとの録音ジョブを時刻指定で実行。**atd が動いていないと録音されません** |
 | alsa-utils | `arecord`(radioSHARKの録音) |
 | ffmpeg | m4a変換・メタデータ・カバーアート埋め込み。**HE-AAC対応版推奨**(下記) |
+| mbuffer | Airspy の録音を途切れにくくする |
+| fonts-noto-cjk | キーワード別フィードのアイコンの文字 |
 | cairosvg / pillow | Podcastのアイコン生成と局ロゴ合成(pipで導入) |
 
 ### ffmpeg について
@@ -91,7 +99,7 @@ cd ~ && git clone https://github.com/uru2/rec_radiko_ts
 ```bash
 ls /dev/radio*     # /dev/radio0 (2台なら radio1 も)
 arecord -l         # カード名を確認: radioSHARK, radioSHARK_1 など
-./check_tuners.sh  # (fmrec配置後)デバイスとALSAカードの対応を確認
+./check_tuners.sh 80.0 81.3  # 2台のとき(fmrec配置後)。別々の局を録って、対応を聴き比べる
 ```
 
 `arecord -l` に出るカード名は fmrec.conf の `ALSA_DEVS` に使います。
@@ -152,7 +160,7 @@ sudo apt install build-essential cmake pkg-config libusb-1.0-0-dev \
 #   (libvolk2-dev が無ければ libvolk1-dev)
 
 # 壁1: cmake 3.18 以上が必要(20.04 は 3.16) → pip で新版を入れる
-pip install cmake --break-system-packages
+pip3 install --user cmake
 #   以後 airspy-fmradion のビルドには ~/.local/bin/cmake を使う
 
 # 壁2: libairspyhf が古い(airspyhf_is_low_if 未定義) → ソースから再ビルド
@@ -224,6 +232,8 @@ chmod +x *.sh *.py      # git clone なら通常は不要(実行ビット付き�
 | radiko_live.sh / radiko_timefree.sh | radiko録音(ライブ / タイムフリー) |
 | make_podcast.py / podcast_server.py | フィード生成 / 配信サーバー |
 | make_icons.py / fetch_logos.py | Podcastアイコン生成 / 局ロゴ取得・合成 |
+| live_lib.sh | ライブで聴くための共通処理(録音スクリプトが読み込む) |
+| keyword_icon.py | キーワード別フィードのアイコン作成 |
 | tuner_status.py / stop_recording.sh | 状況確認 / 録音停止 |
 | make_stations.py | stations.conf の雛形生成 |
 | fmrec.conf / stations.conf / keywords.txt | 設定(3ファイル、次章) |
@@ -240,10 +250,11 @@ cp fmrec.conf.example fmrec.conf
 nano fmrec.conf
 ```
 
-最低限設定する項目(実運用値の例):
+最低限設定する項目(`/home/USER` は自分の環境に。`install.sh` なら自動で置き換わります):
 
 ```bash
 OUTPUT_DIR="/media/data/radio/fmrec"          # 録音・配信フォルダ
+AREA="JP13"                                   # radiko のエリア(東京=JP13、大阪=JP27)
 #EXTRA_PATH="/home/USER/bin"                   # 自前ffmpegがあれば
 
 # チューナー構成(既定は Airspy 1台。radioSHARK2 を足すなら "airspy shark")
@@ -259,8 +270,10 @@ SDR_DEVICE_CONF="lgain=5,mgain=3,vgain=5"
 
 # radiko
 RADIKO_LIVE_SCRIPT="/home/USER/fmrec/radiko_live.sh"
+# タイムフリー(放送後の取得)は、次の2つを両方書いて初めて有効になる
+RADIKO_TIMEFREE_SCRIPT="/home/USER/fmrec/radiko_timefree.sh"
 RADIKO_TF_SCRIPT="/home/USER/rec_radiko_ts/rec_radiko_ts.sh"
-RADIKO_DELAY_SECONDS="72"     # 配信遅延の補償(環境依存。下記)
+RADIKO_DELAY_SECONDS="20"     # 配信遅延の補償(環境依存。下記)
 
 # 録音タイミング
 PRE_ROLL_SECONDS="5"          # 定刻の何秒前から録るか
@@ -297,13 +310,14 @@ cp stations.conf.example stations.conf   # 自分のエリアの局の行頭 # �
 
 ```
 FMT      80.0  TOKYO-FM     both
-JOAK-FM  82.5  NHK-FM       both  prefer=2  sdr=lgain=0,mgain=2,vgain=6
-YFM      84.7  FMヨコハマ   both  tuner=2   sdr=lgain=2,mgain=8,vgain=12
+JOAK-FM  82.5  NHK-FM       both  sdr=lgain=0,mgain=2,vgain=6
+YFM      84.7  FMヨコハマ   both  sdr=lgain=2,mgain=8,vgain=12
 TBS      90.5  TBSラジオ    both
 RN1      -     ラジオNIKKEI1 radiko
 ```
 
-- **モード**: `fm`(電波のみ) / `radiko`(radikoのみ) / `both`(両方・既定)
+- **モード**: `fm`(電波のみ) / `radiko`(radikoのみ) / `both`(両方・おすすめ)。
+  **省くと `fm` になります**
 - **tuner=N**: その局はチューナーN専用(他局はNを使えない=温存)。Airspyを弱い局の
   専用機にする用途
 - **prefer=N**: 優先。Nが空いていれば使い、埋まっていれば他へフォールバック。
@@ -327,6 +341,7 @@ JUNK
 - 1行1キーワード。番組名・出演者・番組内容に部分一致
 - `@局ID` でその局だけ(NHKのR1/FMサイマル二重録音の回避に)
 - `-語` でその行の除外、`!語` の行は全キーワード共通の除外
+- 上の行ほど優先(チューナーが足りないとき)
 - 詳細は CONFIG.md
 
 ---
@@ -336,13 +351,14 @@ JUNK
 ### 9-1. 手動録音(各1分)
 
 ```bash
-./shark_radio.sh 0 1 "テストFM" "テスト" 80.0 "TOKYO-FM"          # radioSHARK
-./sdr_radio.sh   2 1 "テストSDR" "テスト" 81.3 "J-WAVE"           # Airspy(使う場合)
+# 最初の数字はチューナー番号(TUNER_TYPES の並び順、0 から)
+./sdr_radio.sh   0 1 "テストSDR" "テスト" 81.3 "J-WAVE"           # Airspy
+./shark_radio.sh 1 1 "テストFM" "テスト" 80.0 "TOKYO-FM"          # radioSHARK2
 ./radiko_live.sh TBS 1 "テストradiko" "テスト" "TBSラジオ"         # radikoライブ
-ls -la $OUTPUT_DIR/テスト*.m4a
+ls -la <OUTPUT_DIR>/テスト*.m4a
 ```
 
-3種類とも m4a ができて再生できれば録音系はOK。Airspy の録音が本当にSDR経由かは、
+使うものだけ試し、m4a ができて再生できれば録音系はOK。Airspy の録音が本当にSDR経由かは、
 録音中に `pgrep -a airspy-fmradion` で確認できます。
 
 ### 9-2. 予約
@@ -364,7 +380,8 @@ stations.conf の局IDを見直してください。
 
 スマホがこのマシンへアクセスできるURLを設定します。選択肢:
 
-- **Tailscale**(推奨・外出先からも可): `http://<マシン名>.<tailnet>.ts.net:8080`
+- **Tailscale**(推奨・外出先からも可): `http://<マシン名>.<tailnet>.ts.net:8080`。
+  番組表の予約やライブ再生には Basic 認証の設定も要ります(PODCAST.md)
 - **mDNS**(LAN内): `http://<マシン名>.local:8080`(iOSから使用可、検証済み)
 - **LAN内IP**: `http://192.168.x.x:8080`(ルーター再起動で変わることがある)
 
@@ -373,7 +390,7 @@ stations.conf の局IDを見直してください。
 ### 10-2. アイコン・局ロゴ・フィード
 
 ```bash
-./make_icons.py "$OUTPUT_DIR"   # ラジオのアイコン一式(podcast*.png)
+./make_icons.py "<OUTPUT_DIR>"  # ラジオのアイコン一式(podcast*.png)
 ./fetch_logos.py                # 局ロゴを取得してアイコンに合成(logo_<局名>.png)
 ./make_podcast.py               # フィード生成(feed*.xml, index.html)
 ```
@@ -386,22 +403,22 @@ stations.conf の局IDを見直してください。
 | feed_fm.xml / feed_radiko.xml | FM録音のみ / radiko録音のみ |
 | feed_<局名>.xml | 放送局別(局ロゴ入りアイコン) |
 | feed_p_<番組名>.xml | **番組別(自動生成・設定不要)**。番組画像がカバーになる |
-| index.html | 上記すべての一覧。スマホのブラウザで開いて「Podcastで購読」 |
+| feed_k_<キーワード>.xml | **キーワード別(自動生成)**。keywords.txt の1行ごと |
+| index.html | 上記の一覧と、番組表・予約・ライブ再生の画面 |
 
 ### 10-3. 配信サーバー
 
 ```bash
-./podcast_server.py &          # 動作確認用(常駐は11章のsystemdで)
-curl -sI -H "Range: bytes=0-1" "$PODCAST_BASE_URL/feed.xml" | head -1   # 206 ならOK
+./podcast_server.py            # 動作確認用(Ctrl-C で停止。常駐は11章のsystemdで)
+# 別のターミナルで。206 ならOK(認証や秘匿パスを設定済みなら、その URL で)
+curl -s -o /dev/null -w "%{http_code}\n" -r 0-1 http://localhost:8080/feed.xml
 ```
 
-スマホのブラウザで `$PODCAST_BASE_URL/index.html` を開き、聴きたいフィードの
+スマホのブラウザで `<PODCAST_BASE_URL>/index.html` を開き、Podcast タブで聴きたいフィードの
 「Podcastで購読」をタップ → 純正Podcastアプリに登録されます。
 
-補足: 番組画像(radikoの番組表から取得)は m4a にも埋め込まれますが、iOS純正
-Podcastはエピソード単位の画像を表示しない世代がありました(iOS 26以前。
-iOS 27では表示されます)。そのため番組別フィードのカバーとしても使う設計に
-なっています。詳細は PODCAST.md。
+補足: 番組画像(radikoの番組表から取得)は m4a にも埋め込まれ、番組別フィードのカバーにも
+使われます。iOS純正Podcastでは、エピソードごとの画像は iOS 27 から表示されます。
 
 ---
 
@@ -428,13 +445,21 @@ systemctl list-timers | grep fmrec
 |---|---|
 | いまの状況を見る | `./tuner_status.py` |
 | 録音を止める | `./stop_recording.sh`(一覧) / `stop_recording.sh 0` / `all` |
+| 1回だけ録る・取り消す | `index.html` の番組表 |
+| ライブで聴く | `index.html` の「聴く」 |
 | キーワードを変えた | `./schedule_programs.py`(次回タイマーでも反映) |
 | 予約を全部作り直す | `./schedule_programs.py --reset` |
 | 局ロゴを取り直す | `./fetch_logos.py && ./make_podcast.py` |
 
 ### スクリプトを更新したとき
 
-録音スクリプトは起動時のファイル内容で動くので、差し替えは次の録音から効きます。
+**録音中に録音スクリプトを上書きしないでください**(`sdr_radio.sh` / `shark_radio.sh` /
+`live_lib.sh` / `radiko_*.sh`)。動いている録音が途中から新しい中身を読み、壊れることが
+あります。`./tuner_status.py` で録音中でないことを確かめてから差し替えます。
+
+配信サーバー(podcast_server.py)を更新したら、
+`sudo systemctl restart fmrec-podcast.service` で再起動します。録音には影響しません。
+
 **予約コマンドの中身が変わる更新**(schedule_programs.py の変更)は既存の
 atジョブに反映されないため、`./schedule_programs.py --reset` で作り直してください
 (取得済みの番組は再取得されません)。
@@ -464,7 +489,7 @@ m4a と同名の .jpg(番組画像)はペアで消してください。フィー
 |---|---|
 | README.md | 概要とファイル構成 |
 | **SETUP.md**(本書) | インストール手順 |
-| USAGE.md | 日々の使い方(予約・停止・Podcast購読) |
+| USAGE.md | 日々の使い方(予約・番組表・ライブ・停止・Podcast購読) |
 | CONFIG.md | 全設定項目のリファレンス |
 | PODCAST.md | Podcast配信の詳細(Tailscale、フィード構成) |
 | SDR.md | Airspy の詳細(ゲイン調整・アンテナ・音質) |

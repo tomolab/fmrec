@@ -199,7 +199,7 @@ cat << EOF
        nano keywords.txt      # 録りたい番組名
 
   2. 受信機の確認
-       radioSHARK : ./check_tuners.sh
+       radioSHARK : arecord -l で確認(2台なら ./check_tuners.sh 80.0 81.3)
        Airspy     : ./install_sdr.sh   (SDR のツールチェーンを構築)
 
   3. 動作確認
