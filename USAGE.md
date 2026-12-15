@@ -40,7 +40,7 @@
 
 ## 1. 録りたい番組を登録する
 
-<img src="images/keywords.png" width="300" alt="キーワードタブ。1行に1つずつ書いて保存する">
+<img align="top" src="images/keywords.png" width="300" alt="キーワードタブ。1行に1つずつ書いて保存する">
 
 
 `keywords.txt` に1行1キーワードで書きます。番組名・出演者・番組内容のどれかに
@@ -83,7 +83,7 @@ echo "深夜の馬鹿力" >> keywords.txt
 
 ## 2. 番組表から予約する
 
-<img src="images/guide.png" width="300" alt="番組表タブ。録音中の番組は赤い行になる"> <img src="images/detail.png" width="300" alt="番組名をタップして番組内容を開いたところ">
+<img align="top" src="images/guide.png" width="300" alt="番組表タブ。録音中の番組は赤い行になる"> <img align="top" src="images/detail.png" width="300" alt="番組名をタップして番組内容を開いたところ">
 
 
 「番組表」タブで局と日付を選ぶと、番組が時刻順に並びます(stations.conf に書いた局だけ)。
@@ -122,7 +122,7 @@ SKIP LFR_20261222043000     # この回は録らない
 
 ### いまの状況
 
-<img src="images/status.png" width="300" alt="予約状況タブ。チューナーごとの録音中と予約、予約の理由が出る">
+<img align="top" src="images/status.png" width="300" alt="予約状況タブ。チューナーごとの録音中と予約、予約の理由が出る">
 
 
 「予約状況」タブ、または:
@@ -176,7 +176,7 @@ SKIP LFR_20261222043000     # この回は録らない
 
 ## 4. ライブで聴く
 
-<img src="images/live.png" width="300" alt="聴くタブ。局ごとに、放送中の番組と聴くボタンが並ぶ">
+<img align="top" src="images/live.png" width="300" alt="聴くタブ。局ごとに、放送中の番組と聴くボタンが並ぶ">
 
 
 「聴く」タブに、FM で受信できる局と、いま放送中の番組が並びます。「聴く」を押すと画面の
@@ -268,7 +268,7 @@ SKIP LFR_20261222043000     # この回は録らない
 
 ## 7. Podcast で聴く
 
-<img src="images/podcast.png" width="300" alt="Podcastタブ。フィードごとに購読ボタンが並ぶ">
+<img align="top" src="images/podcast.png" width="300" alt="Podcastタブ。フィードごとに購読ボタンが並ぶ">
 
 
 ### 購読する
