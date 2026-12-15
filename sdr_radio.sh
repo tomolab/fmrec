@@ -14,6 +14,9 @@
 #   SDR_FMRADION       : airspy-fmradion のパス(既定: PATH上のairspy-fmradion)
 #   SDR_DEVICE_TYPE    : fmradionの-tオプション(既定: airspy。rtlsdrも可)
 #   SDR_DEVICE_CONF    : fmradionの-cオプション(ゲイン等。例: "lgain=8,mgain=8,vgain=10")
+#   SDR_SERIALS        : Airspy を2台以上使うときのシリアル番号(空白区切り)。
+#                        TUNER_TYPES の中の airspy に前から順に対応する。
+#                        airspy_info の "Serial Number: 0x..." の値
 #                        stations.conf の sdr= 指定(FMREC_SDR_CONF)があればそちらが優先
 #   SDR_SAMPLE_RATE    : IFサンプルレート(既定: 3000000。Airspy Miniは3M/6M、R2は10M)
 #   SDR_MULTIPATH      : マルチパスフィルタ段数(-E、既定: 288。0で無効)
@@ -46,6 +49,12 @@ if [ ! -f "${CONF}" ]; then
 fi
 # shellcheck source=/dev/null
 source "${CONF}"
+# ライブで聴く(HLS)の共通処理
+# shellcheck source=live_lib.sh
+[ -f "${SCRIPT_DIR}/live_lib.sh" ] && source "${SCRIPT_DIR}/live_lib.sh"
+# FMREC_LIVE_ONLY=1: 録音はせず、ライブで聴くためだけに受信する
+# (podcast_server.py の「聴く」から起動される)
+live_only="${FMREC_LIVE_ONLY:-}"
 
 # cron/systemd経由でも自前ビルドのツールが見えるようにPATHを補う
 if [ -n "${EXTRA_PATH:-}" ]; then
@@ -265,20 +274,51 @@ if [ ${#extra_opts[@]} -gt 0 ]; then
     fmradion_args+=("${extra_opts[@]}")
 fi
 fmradion_args+=(-R -)
-# 追加オプション(任意)
-if [ -n "${SDR_FMRADION_OPTS:-}" ]; then
-    # shellcheck disable=SC2206
-    fmradion_args+=(${SDR_FMRADION_OPTS})
-fi
 
-# 同一局の前番組(隣接)がまだ Airspy を使っている場合、解放を待つ(最大90秒)。
+# --- 複数台の Airspy: どの1台を使うか(-d 番号)を決める ---
+# airspy-fmradion の -d は USB の認識順の番号で、抜き差しや再起動で入れ替わる。
+# SDR_SERIALS にシリアル番号を書いておけば、毎回「-d list」の一覧から
+# そのシリアルの番号を引いて使う。1台構成なら何もしない(従来どおり)
+read -ra _types <<< "${TUNER_TYPES:-}"
+read -ra sdr_serials <<< "${SDR_SERIALS:-}"
+n_sdr=0
+sdr_idx=0
+for (( i = 0; i < ${#_types[@]}; i++ )); do
+    if [ "${_types[$i]}" != "shark" ]; then
+        n_sdr=$(( n_sdr + 1 ))
+        [ "${i}" -lt "${tuner}" ] && sdr_idx=$(( sdr_idx + 1 ))
+    fi
+done
+[ ${n_sdr} -eq 0 ] && n_sdr=1
+norm_serial() {   # 0x26A4... / 26a4... / 先頭ゼロ を同じ形にそろえる
+    local x="${1,,}"; x="${x#0x}"; x="${x#airspy sn:}"
+    x="$(echo "${x}" | sed 's/^0*//')"; echo "${x:-0}"
+}
+my_serial=""
+[ -n "${sdr_serials[$sdr_idx]:-}" ] && my_serial="$(norm_serial "${sdr_serials[$sdr_idx]}")"
+# 同じ Airspy を前番組(隣接)がまだ使っている場合、解放を待つ(最大90秒)。
 # 前番組は定刻5秒前に TERM を受けるが、終了処理に数秒かかる(ハング時は
 # timeout -k により10秒後に KILL)。前番組が「途中から録音」で定刻を越えて
 # いるケースもあるため余裕を持つ。開けずに失敗するより、待って頭が
 # 欠ける方がよい
+# 複数台では、プロセスの名前(argv[0])に「@tuner番号」を付けて起動し、
+# 自分の台を使っているプロセスだけを見る。1台構成では従来どおり
+# airspy-fmradion が1つでも動いていれば待つ
 fm_name="$(basename "${fmradion}")"
+fm_tag="${fm_name}@tuner${tuner}"
+my_dev_busy() {
+    if [ ${n_sdr} -ge 2 ]; then
+        pgrep -f "^${fm_tag}( |\$)" > /dev/null 2>&1
+    else
+        pgrep -x "${fm_name}" > /dev/null 2>&1
+    fi
+}
+# 「聴く」でこのチューナーが使われていたら止める(録音が必ず優先)
+if [ -z "${live_only}" ] && command -v live_preempt > /dev/null 2>&1; then
+    live_preempt "${tuner}"
+fi
 waited=0
-while pgrep -x "${fm_name}" > /dev/null 2>&1; do
+while my_dev_busy; do
     if [ ${waited} -eq 0 ]; then
         echo "$(date '+%F %T') Airspy使用中(前番組の終了待ち) [tuner${tuner}/SDR]" >> "${logfile}"
     fi
@@ -291,7 +331,9 @@ while pgrep -x "${fm_name}" > /dev/null 2>&1; do
 done
 [ ${waited} -gt 0 ] && echo "$(date '+%F %T') Airspy解放を確認(${waited}秒待機) [tuner${tuner}/SDR]" >> "${logfile}"
 
-echo "$(date '+%F %T') 録音開始 [tuner${tuner}/SDR] ${title_strings}" >> "${logfile}"
+# 手動停止の印(stop_recording.sh が置く)。前回の残りは消しておく
+manual_mark="${OUTPUT_DIR}/.manual_stop_tuner${tuner}"
+rm -f "${manual_mark}"
 
 # timeout で録音時間を制御(fmradion自体は無限に受信し続けるため)。
 # TERM で止めれば ffmpeg 側がファイルを正しく閉じる。
@@ -313,22 +355,195 @@ fi
 # 正常終了は1〜2秒で完了するので既定3秒。SDR1台構成では次番組が待たされる
 # ことになるため、HANDOFF_LEAD より十分小さい値にしておく
 kill_grace="${SDR_KILL_GRACE_SECONDS:-3}"
-timeout --signal=TERM -k "${kill_grace}" "${endtime}s" \
-    "${fmradion}" "${fmradion_args[@]}" 2>> "${logfile}" \
-| pipe_buf \
-| ffmpeg -loglevel warning \
-    -f s16le -ar 48000 -ac 2 -i - \
-    ${fade_opt:+-af "${fade_opt}"} \
-    -metadata "artist=${meta_artist}" \
-    -metadata "title=${title_strings}" \
-    -metadata "album=${meta_station}" \
-        ${FMREC_DESC:+-metadata "comment=${FMREC_DESC}"} \
-    "${audio_opts[@]}" -vn \
-    -movflags frag_keyframe+empty_moov+default_base_moof \
-    -frag_duration 10000000 \
-    "${fullfilename}.recording.${ext}"
 
-rc=$?
+# --- 使う台の番号(-d)を決める ---
+# airspy-fmradion の -d は USB の認識順の番号で、抜き差しや再起動で入れ替わる。
+# SDR_SERIALS にシリアル番号を書いておけば、毎回「-d list」の一覧から
+# そのシリアルの番号を引いて使う。1台構成なら何もしない(従来どおり)
+base_args=("${fmradion_args[@]}")
+if [ -n "${SDR_FMRADION_OPTS:-}" ]; then
+    # shellcheck disable=SC2206
+    base_args+=(${SDR_FMRADION_OPTS})
+fi
+resolve_device() {
+    dev_index=""
+    if [ -n "${my_serial}" ]; then
+        # 出力例: " 0: Serial 1111111111111111"(録音中の台も一覧に出る)
+        # -R /dev/null: 一覧を出す前に音声の出力先を開くため。標準出力が端末だと
+        # 開けずに止まる(Illegal seek)ので、出力先に左右されないようにする
+        local dev_list idx _word sn _rest
+        dev_list=$(timeout 15 "${fmradion}" -t "${dev_type}" -d list -R /dev/null 2>&1 < /dev/null)
+        while read -r idx _word sn _rest; do
+            idx="${idx%:}"
+            case "${idx}" in ''|*[!0-9]*) continue ;; esac
+            if [ "$(norm_serial "${sn}")" = "${my_serial}" ]; then
+                dev_index="${idx}"; break
+            fi
+        done <<< "${dev_list}"
+        if [ -z "${dev_index}" ]; then
+            echo "$(date '+%F %T') 録音失敗 [tuner${tuner}/SDR] rc=0 長さ=0秒(シリアル ${my_serial} の Airspy が見つからない): ${title_strings}" >> "${logfile}"
+            echo "  (USB接続を確認。認識中の Airspy:)" >> "${logfile}"
+            printf '%s\n' "${dev_list}" | sed 's/^/    /' >> "${logfile}"
+            exit 1
+        fi
+    elif [ ${n_sdr} -ge 2 ]; then
+        # シリアル未設定で複数台: 認識順で割り当てる(抜き差しで入れ替わる)
+        dev_index="${sdr_idx}"
+        echo "$(date '+%F %T') 注意: SDR_SERIALS 未設定のため認識順で -d ${dev_index} を使用 [tuner${tuner}/SDR]" >> "${logfile}"
+    fi
+}
+
+# --- 起動の排他と、受信が始まらないときの中断 ---
+# 2台を同時に起動すると、片方の「-d list」(全台に短く接続する)と、もう片方の
+# 受信開始がぶつかって AIRSPY_ERROR_LIBUSB で受信が始まらないことがある
+# (12/13 実機で発生)。その場合 airspy-fmradion は終了せず無音のまま待ち続け、
+# 番組がまるごと失われる。そこで
+#   1. 台の一覧取得〜受信開始を、ロックで1台ずつ順番に行う
+#   2. 受信開始から SDR_START_CHECK_SECONDS 秒(既定20)たっても受信機から
+#      音声が出てこなければ中断し、その台を USB リセットして残り時間で
+#      1回だけ録り直す
+start_lock="${SDR_START_LOCK:-/tmp/fmrec_sdr_start.lock}"
+start_check="${SDR_START_CHECK_SECONDS:-20}"
+startfail_mark="${OUTPUT_DIR}/.sdr_startfail_tuner${tuner}"
+recfile="${fullfilename}.recording.${ext}"
+
+# パイプラインの受け先。通常は録音ファイル、ライブ専用なら HLS だけ
+rec_sink() {
+    if [ -n "${live_only}" ]; then
+        live_hls "${tuner}"
+        return
+    fi
+    ffmpeg -loglevel warning \
+        -f s16le -ar 48000 -ac 2 -i - \
+        ${fade_opt:+-af "${fade_opt}"} \
+        -metadata "artist=${meta_artist}" \
+        -metadata "title=${title_strings}" \
+        -metadata "album=${meta_station}" \
+        ${FMREC_DESC:+-metadata "comment=${FMREC_DESC}"} \
+        "${audio_opts[@]}" -vn \
+        -movflags frag_keyframe+empty_moov+default_base_moof \
+        -frag_duration 10000000 \
+        "${recfile}"
+}
+# 録音の音を HLS にも分ける(ライブ専用のときは受け先が HLS なので素通し)
+live_split() {
+    if [ -z "${live_only}" ] && command -v live_tee > /dev/null 2>&1; then
+        live_tee "${tuner}"
+    else
+        cat
+    fi
+}
+
+record_once() {   # $1: 録音秒数。終わると rc にパイプラインの終了コードが入る
+    local secs="$1" wd=""
+    if command -v flock > /dev/null 2>&1; then
+        exec 9> "${start_lock}"
+        flock -w 30 9 || echo "$(date '+%F %T') 起動ロック待ちタイムアウト [tuner${tuner}/SDR]" >> "${logfile}"
+    fi
+    resolve_device
+    local args=()
+    [ -n "${dev_index}" ] && args=(-d "${dev_index}")
+    args+=("${base_args[@]}")
+    rm -f "${startfail_mark}"
+    # 受信開始(1〜2秒)を見届けてからロックを放す。ロックを持つのはこの
+    # サブシェルだけで、録音のプロセスには fd 9 を渡さない
+    if command -v flock > /dev/null 2>&1; then
+        ( sleep "${SDR_START_LOCK_SECONDS:-4}"; flock -u 9 ) &
+        exec 9>&-
+    fi
+    if [ "${secs}" -gt $(( start_check + 10 )) ]; then
+        (
+            sleep "${start_check}"
+            [ -f "${manual_mark}" ] && exit 0
+            # 受信機のプロセスが書き出したバイト数(/proc/<pid>/io の wchar)で判定。
+            # 音声は 48kHz ステレオ 16bit = 毎秒 192KB なので、受信できていれば
+            # 数秒で数百KBになる。録音ファイルは ffmpeg が10秒ごとにまとめて
+            # 書くため、ファイルの大きさでは判定できない
+            fpid=$(pgrep -f "^${fm_tag}( |\$)" | head -1)
+            wbytes=0
+            if [ -n "${fpid}" ] && [ -r "/proc/${fpid}/io" ]; then
+                wbytes=$(awk '/^wchar:/{print $2}' "/proc/${fpid}/io")
+            fi
+            if [ -n "${fpid}" ] && [ "${wbytes:-0}" -lt 200000 ]; then
+                touch "${startfail_mark}"
+                echo "$(date '+%F %T') 受信が始まらないため中断(${start_check}秒たっても音声なし) [tuner${tuner}/SDR]" >> "${logfile}"
+                pkill -TERM -f "^${fm_tag}( |\$)"
+                sleep "${kill_grace}"
+                pkill -KILL -f "^${fm_tag}( |\$)"
+            fi
+        ) &
+        wd=$!
+    fi
+    # bash の exec -a で argv[0] を「airspy-fmradion@tuner番号」にして起動する
+    # (実行ファイルは同じなので pgrep -x airspy-fmradion にも従来どおり掛かる)。
+    # stop_recording.sh / tuner_status.py が台ごとにプロセスを見分けるのに使う
+    timeout --signal=TERM -k "${kill_grace}" "${secs}s" \
+        bash -c 'exec -a "$0" "$@"' "${fm_tag}" "${fmradion}" "${args[@]}" \
+        2>> "${logfile}" \
+| pipe_buf \
+| live_split \
+| rec_sink
+    rc=$?
+    if [ -n "${wd}" ]; then
+        kill "${wd}" 2>/dev/null
+        wait "${wd}" 2>/dev/null
+    fi
+    return 0
+}
+
+# ライブ配信の情報を書く(「聴く」タブが読む)。失敗しても録音は続ける
+if command -v live_begin > /dev/null 2>&1; then
+    if [ -n "${live_only}" ]; then
+        live_begin "${tuner}" listen "${meta_station}" "${freq}" "${meta_title}" \
+            $(( $(date +%s) + endtime )) || true
+    elif [ "${LIVE_STREAM:-yes}" != "no" ]; then
+        live_begin "${tuner}" rec "${meta_station}" "${freq}" "${meta_title}" \
+            $(( $(date +%s) + endtime )) || true
+    fi
+fi
+if [ -n "${live_only}" ]; then
+    echo "$(date '+%F %T') ライブ開始 [tuner${tuner}/SDR] ${meta_station} ${freq}MHz(${endtime}秒まで)" >> "${logfile}"
+else
+    echo "$(date '+%F %T') 録音開始 [tuner${tuner}/SDR] ${title_strings}" >> "${logfile}"
+fi
+deadline=$(( $(date +%s) + endtime ))
+record_once "${endtime}"
+if [ -f "${startfail_mark}" ] && [ ! -f "${manual_mark}" ]; then
+    rm -f "${startfail_mark}"
+    if [ "${SDR_AUTO_USBRESET:-yes}" = "yes" ] && [ -x "${SCRIPT_DIR}/sdr_usbreset.py" ] \
+       && { [ ${n_sdr} -le 1 ] || [ -n "${my_serial}" ]; }; then
+        echo "$(date '+%F %T') Airspy の USB リセットを試みます(受信開始失敗) [tuner${tuner}/SDR]" >> "${logfile}"
+        if [ -n "${my_serial}" ]; then
+            "${SCRIPT_DIR}/sdr_usbreset.py" --serial "${my_serial}" >> "${logfile}" 2>&1
+        else
+            "${SCRIPT_DIR}/sdr_usbreset.py" >> "${logfile}" 2>&1
+        fi
+        sleep 2
+    fi
+    remain=$(( deadline - $(date +%s) ))
+    if [ "${remain}" -ge 30 ]; then
+        echo "$(date '+%F %T') 録り直し(残り${remain}秒) [tuner${tuner}/SDR] ${title_strings}" >> "${logfile}"
+        rm -f "${recfile}"
+        record_once "${remain}"
+        rm -f "${startfail_mark}"
+    else
+        echo "$(date '+%F %T') 残り時間が短いため録り直さない [tuner${tuner}/SDR]" >> "${logfile}"
+    fi
+fi
+# ライブ配信を片付ける。ライブ専用ならここで終わり(録音の後処理は無い)
+command -v live_end > /dev/null 2>&1 && live_end "${tuner}"
+if [ -n "${live_only}" ]; then
+    rm -f "${manual_mark}" "${startfail_mark}"
+    echo "$(date '+%F %T') ライブ終了 [tuner${tuner}/SDR] ${meta_station}" >> "${logfile}"
+    exit 0
+fi
+# stop_recording.sh で止めたか。パイプラインの rc は末尾の ffmpeg のもので、
+# 予定どおりの終了と手動停止の区別に使えないため、印のファイルで判定する
+manual=0
+if [ -f "${manual_mark}" ]; then
+    manual=1
+    rm -f "${manual_mark}"
+fi
 # timeout による正常終了は 124。手動killは 143 等。KILL 経由は 137。
 # (自分の fmradion は timeout -k が確実に終わらせる。他の sdr_radio.sh の
 #  fmradion を巻き込む恐れがあるため、ここでの一括掃除はしない)
@@ -345,7 +560,7 @@ case "${rec_dur}" in ''|*[!0-9]*) rec_dur=0 ;; esac   # N/A や空なら 0 扱�
 # (rc=143等)は意図した短縮なので対象外。短いファイルは削除せず failed/ に退避
 short_fail=0
 short_ratio="${SHORT_FAIL_RATIO:-0.5}"
-if [ "${rec_dur:-0}" -ge 5 ] && { [ ${rc} -eq 124 ] || [ ${rc} -eq 0 ]; }; then
+if [ "${rec_dur:-0}" -ge 5 ] && [ ${manual} -eq 0 ]; then
     min_dur=$(awk -v e="${endtime}" -v r="${short_ratio}" 'BEGIN{printf "%d", e*r}')
     if [ "${rec_dur}" -lt "${min_dur}" ]; then
         short_fail=1
@@ -368,11 +583,27 @@ if [ ! -s "${fullfilename}.recording.${ext}" ] || [ "${rec_dur:-0}" -lt 5 ] \
     # (実例: 9/25 19時から2日近く全滅、物理的な抜き差しで復旧)。
     # 他の録音プロセスが Airspy を使っていなければ、USB リセット(抜き差し相当)
     # を自動で試みる。SDR_AUTO_USBRESET="no" で無効化
-    if [ "${SDR_AUTO_USBRESET:-yes}" = "yes" ] \
-       && ! pgrep -x "$(basename "${fmradion}")" > /dev/null 2>&1 \
+    # 複数台では、シリアルが分かっている自分の台だけをリセットする
+    # (もう1台が録音中でも影響しない)。シリアル未設定の複数台はどれが
+    # ハングしたか分からないのでリセットしない
+    reset_args=()
+    can_reset=1
+    if [ ${n_sdr} -ge 2 ]; then
+        if [ -n "${my_serial}" ]; then
+            reset_args=(--serial "${my_serial}")
+        else
+            can_reset=0
+            echo "  (SDR_SERIALS 未設定のため USB リセットは行いません)" >> "${logfile}"
+        fi
+    elif [ -n "${my_serial}" ]; then
+        reset_args=(--serial "${my_serial}")
+    fi
+    if [ "${SDR_AUTO_USBRESET:-yes}" = "yes" ] && [ ${can_reset} -eq 1 ] \
+       && [ ${manual} -eq 0 ] \
+       && ! my_dev_busy \
        && [ -x "${SCRIPT_DIR}/sdr_usbreset.py" ]; then
         echo "$(date '+%F %T') Airspy の USB リセットを試みます [tuner${tuner}/SDR]" >> "${logfile}"
-        if "${SCRIPT_DIR}/sdr_usbreset.py" >> "${logfile}" 2>&1; then
+        if "${SCRIPT_DIR}/sdr_usbreset.py" "${reset_args[@]}" >> "${logfile}" 2>&1; then
             echo "$(date '+%F %T') USB リセット完了(次の録音から復旧の見込み) [tuner${tuner}/SDR]" >> "${logfile}"
         else
             echo "$(date '+%F %T') USB リセット失敗。物理的な抜き差しが必要かもしれません [tuner${tuner}/SDR]" >> "${logfile}"
@@ -380,8 +611,10 @@ if [ ! -s "${fullfilename}.recording.${ext}" ] || [ "${rec_dur:-0}" -lt 5 ] \
     fi
     exit 1
 fi
-if [ ${rc} -ne 0 ] && [ ${rc} -ne 124 ]; then
-    echo "$(date '+%F %T') 録音が途中終了(手動停止?) [tuner${tuner}/SDR] rc=${rc}: ${title_strings}" >> "${logfile}"
+if [ ${manual} -eq 1 ]; then
+    echo "$(date '+%F %T') 録音を手動停止(${rec_dur}秒) [tuner${tuner}/SDR]: ${title_strings}" >> "${logfile}"
+elif [ ${rc} -ne 0 ] && [ ${rc} -ne 124 ]; then
+    echo "$(date '+%F %T') 録音が途中終了 [tuner${tuner}/SDR] rc=${rc}: ${title_strings}" >> "${logfile}"
 fi
 
 # 通常MP4へリマックス(faststart)

@@ -621,6 +621,47 @@ def main():
     # 1つのエピソードが複数のキーワードに当たれば、それぞれのフィードに入る
     # (予約は先にマッチした行だけだが、フィードは「この語を含む回すべて」)
     kw_mode = conf.get("PODCAST_KEYWORD_FEEDS", "yes").lower()
+
+    # キーワード別フィードのアイコン。
+    #   1. OUTPUT_DIR に keyword_<キーワード>.png / .jpg があればそれを使う(差し替え用)
+    #   2. 無ければ keyword_icon.py で icon_k_<キーワード>.png を自動生成
+    #      (キーワードを大きく描いたもの。既にあれば作り直さない。
+    #       keyword_icon.py を更新したときだけ作り直す)
+    #   3. 生成できなければ(Pillow や日本語フォントが無い)統合アイコン
+    icon_font = conf.get("PODCAST_ICON_FONT", "")
+    kw_icons_used = set()
+    kw_icon_warned = []
+
+    def keyword_icon_url(kw, safe):
+        for ext in ("png", "jpg", "jpeg"):
+            name = f"keyword_{safe}.{ext}"
+            if (out_dir / name).is_file():
+                return f"{base_url}/{url_quote(name)}"
+        name = f"icon_k_{safe}.png"
+        path = out_dir / name
+        kw_icons_used.add(name)
+        gen = BASE_DIR / "keyword_icon.py"
+        stale = (not path.is_file() or
+                 (gen.is_file() and gen.stat().st_mtime > path.stat().st_mtime))
+        if stale:
+            ok = False
+            try:
+                sys.path.insert(0, str(BASE_DIR))
+                from keyword_icon import make_keyword_icon
+                ok = make_keyword_icon(kw, path, icon_font)
+            except Exception as e:   # 生成に失敗してもフィードは作る
+                if not kw_icon_warned:
+                    kw_icon_warned.append(1)
+                    print(f"警告: キーワードアイコン生成失敗 ({kw}): {e}\n"
+                          "      統合アイコンで代用します", file=sys.stderr)
+            if not ok and not kw_icon_warned:
+                kw_icon_warned.append(1)
+                print("注意: キーワード別アイコンを作れないため統合アイコンで代用"
+                      "(pip install pillow / sudo apt install fonts-noto-cjk)",
+                      file=sys.stderr)
+        if path.is_file():
+            return f"{base_url}/{url_quote(name)}"
+        return img_main
     keyword_feeds = []
     made = set()
     if kw_mode != "no":
@@ -644,19 +685,23 @@ def main():
             if fname in made:      # 同じ語の行が複数(局違い等)なら最初の行
                 continue
             made.add(fname)
+            img_kw = keyword_icon_url(d["kw"], safe)
             (out_dir / fname).write_text(
                 build_feed(f"{d['kw']}(キーワード)", base_url, items,
-                           img_main), encoding="utf-8")
+                           img_kw), encoding="utf-8")
             keyword_feeds.append((d["kw"], fname, len(items)))
         if keyword_feeds:
             print(f"キーワード別フィード: {len(keyword_feeds)}件")
-    # keywords.txt から消えた(または条件を外れた)キーワードの古いフィードを削除
-    for old in out_dir.glob("feed_k_*.xml"):
-        if old.name not in made:
-            try:
-                old.unlink()
-            except OSError:
-                pass
+    # keywords.txt から消えた(または条件を外れた)キーワードの古いフィードと
+    # 自動生成アイコンを削除(手で置いた keyword_*.png は消さない)
+    stale_files = [p for p in out_dir.glob("feed_k_*.xml") if p.name not in made]
+    stale_files += [p for p in out_dir.glob("icon_k_*.png")
+                    if p.name not in kw_icons_used]
+    for old in stale_files:
+        try:
+            old.unlink()
+        except OSError:
+            pass
 
     # 購読用の一覧ページ(index.html)。スマホのブラウザで開き、
     # 「Podcastで購読」リンクをタップすると純正Podcastアプリに登録できる
@@ -667,6 +712,651 @@ def main():
                 station_feeds, program_feeds, keyword_feeds)
 
 
+# index.html の配色とレイアウト。色は意味ごとに決めた変数で指定する
+#   青=操作 / 緑=予約済み・成功 / 赤=取消・警告 / 紫=個別指定 / 橙=放送中
+# iPhone などがダークモードのときは暗い配色に切り替える
+PAGE_CSS = """
+:root{
+ --bg:#f3f5f8; --card:#ffffff; --text:#1d2530; --muted:#5b6675; --faint:#8a94a3;
+ --line:#dde2e8; --line2:#eef1f4;
+ --primary:#1f6feb; --primary-text:#ffffff; --primary-weak:#e7f0ff;
+ --ok:#1a7f37; --ok-weak:#dcf5e3;
+ --danger:#cf222e; --danger-weak:#ffebe9;
+ --accent:#8250df; --accent-weak:#f1e8ff;
+ --onair:#bc4c00; --onair-weak:#fff1e5;
+ --code-bg:#eef1f4; --term-bg:#1d2530; --term-text:#e6edf3;
+}
+@media (prefers-color-scheme: dark){
+ :root{
+  --bg:#0f141a; --card:#171d25; --text:#e6edf3; --muted:#9aa6b4; --faint:#6e7a88;
+  --line:#2c3440; --line2:#222a34;
+  --primary:#4c8dff; --primary-text:#0b1220; --primary-weak:#13284a;
+  --ok:#3fb950; --ok-weak:#12301c;
+  --danger:#ff6b6b; --danger-weak:#3a1618;
+  --accent:#b18cff; --accent-weak:#2a1d48;
+  --onair:#ff9a4a; --onair-weak:#3b2410;
+  --code-bg:#222a34; --term-bg:#0b0f14; --term-text:#d6dde5;
+ }
+}
+*{box-sizing:border-box}
+body{font-family:-apple-system,"Hiragino Sans",sans-serif;margin:0 1.1em 2em;line-height:1.7;
+ background:var(--bg);color:var(--text);-webkit-text-size-adjust:100%}
+a{color:var(--primary)}
+h1{font-size:1.25em} h2{font-size:1.05em;margin:1.4em 0 .5em;color:var(--text);
+ padding-bottom:.25em;border-bottom:1px solid var(--line)}
+.hint{font-size:.85em;color:var(--muted)}
+code{background:var(--code-bg);color:var(--text);padding:0 .3em;border-radius:.25em;font-size:.9em}
+
+/* 上部のタブ */
+header.top{position:sticky;top:0;z-index:10;background:var(--bg);margin:0 -1.1em;
+ padding:.5em 1.1em 0;border-bottom:1px solid var(--line)}
+header.top h1{margin:.15em 0 .25em}
+nav.tabs{display:flex}
+nav.tabs a{flex:1;text-align:center;padding:.55em .05em;text-decoration:none;color:var(--muted);
+ font-size:.88em;border-bottom:3px solid transparent;white-space:nowrap}
+nav.tabs a.on{color:var(--primary);border-color:var(--primary);font-weight:700}
+nav.tabs .dot{display:none;color:#fff;background:var(--danger);border-radius:1em;font-size:.7em;
+ padding:0 .45em;margin-left:.2em;vertical-align:.1em}
+nav.tabs .dot.on{display:inline}
+section.tab{display:none} section.tab.on{display:block}
+section.tab > h2:first-child{margin-top:.9em}
+
+/* ボタン共通 */
+button{font:inherit;cursor:pointer}
+.btns{margin:.7em 0} .btns button{background:var(--primary);color:var(--primary-text);border:0;
+ padding:.55em 1.1em;border-radius:.5em;font-size:.95em;font-weight:600;margin:0 .5em .3em 0}
+.btns button:disabled,button:disabled{background:var(--line)!important;color:var(--faint)!important;
+ border-color:var(--line)!important;cursor:default}
+button.reload{background:var(--card);color:var(--primary);border:1px solid var(--primary);
+ border-radius:.5em;font-size:.8rem;font-weight:600;padding:.4em 1em;margin-left:.6em;
+ vertical-align:middle}
+button.reload:active{background:var(--primary);color:var(--primary-text)}
+.msg{font-size:.9em;min-height:1.3em}
+.msg.ok{color:var(--ok)} .msg.err{color:var(--danger)}
+pre.term{background:var(--term-bg);color:var(--term-text);font-size:.75em;padding:.7em;
+ border-radius:.5em;white-space:pre-wrap;max-height:16em;overflow:auto}
+pre.term:empty{display:none}
+
+/* Podcast 一覧 */
+ul{list-style:none;padding:0;margin:0;background:var(--card);border:1px solid var(--line);
+ border-radius:.6em;overflow:hidden}
+li{padding:.6em .8em;border-bottom:1px solid var(--line2)} li:last-child{border-bottom:0}
+.name{font-weight:700} .n{color:var(--faint);font-size:.85em;margin:0 .6em}
+.sub{display:inline-block;background:var(--primary);color:var(--primary-text);padding:.2em .8em;
+ border-radius:1em;text-decoration:none;font-size:.85em;font-weight:600;margin-top:.2em}
+button.copy{background:var(--card);color:var(--primary);border:1px solid var(--primary);
+ padding:.15em .8em;border-radius:1em;font-size:.8em;font-weight:600}
+button.copy.done{background:var(--ok);border-color:var(--ok);color:#fff}
+.url{display:block;color:var(--faint);font-size:.75em;text-decoration:none;margin-top:.15em;
+ overflow-wrap:anywhere}
+details.howto{font-size:.85em;color:var(--muted);margin:.2em 0 .6em}
+details.howto summary{cursor:pointer;color:var(--primary);font-weight:600}
+
+/* 予約状況 */
+#st-out{background:var(--card);color:var(--text);font-size:.78em;padding:.7em;border-radius:.5em;
+ white-space:pre-wrap;line-height:1.5;border:1px solid var(--line)}
+#st-out.warn{background:var(--danger-weak);border:2px solid var(--danger)}
+
+/* キーワード */
+#kw-box textarea{width:100%;font:.95em/1.55 ui-monospace,Menlo,monospace;padding:.6em;
+ background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:.5em}
+#kw-box textarea:focus{outline:2px solid var(--primary);border-color:transparent}
+
+/* 番組表 */
+.gd-ctl select{font-size:1em;padding:.35em .4em;margin:.2em .4em .4em 0;background:var(--card);
+ color:var(--text);border:1px solid var(--line);border-radius:.4em}
+.gd-ctl label{font-size:.85em;color:var(--muted);white-space:nowrap}
+#gd{width:100%;border-collapse:collapse;font-size:.9em;background:var(--card);
+ border:1px solid var(--line);border-radius:.6em;overflow:hidden}
+#gd td{border-bottom:1px solid var(--line2);padding:.55em .45em;vertical-align:top}
+#gd tr:last-child td{border-bottom:0}
+#gd td.tm{white-space:nowrap;color:var(--muted);width:6.3em;font-variant-numeric:tabular-nums}
+#gd .tt{cursor:pointer;font-weight:600}
+#gd .tt.has:after{content:" ▾";color:var(--primary);font-size:.8em}
+#gd .tt.has.open:after{content:" ▴"}
+#gd .pfm{display:block;color:var(--muted);font-size:.85em}
+#gd .bd{display:inline-block;font-size:.75em;font-weight:600;padding:.05em .55em;border-radius:.8em;
+ margin:.25em .3em 0 0}
+#gd .bk{background:var(--ok-weak);color:var(--ok)}
+#gd .mn{background:var(--accent-weak);color:var(--accent)}
+#gd .sk{background:var(--line2);color:var(--faint)}
+#gd .oa{background:var(--onair-weak);color:var(--onair)}
+#gd .rc{background:var(--danger-weak);color:var(--danger)}
+#gd .why{display:block;font-size:.78em;color:var(--muted);margin-top:.25em;line-height:1.5}
+#gd .why b{color:var(--accent);font-weight:600}
+#gd .why .snip{display:block;color:var(--faint);overflow-wrap:anywhere}
+#gd tr.recording td{background:var(--danger-weak)}
+#gd tr.recording td.tm{color:var(--danger);font-weight:700}
+#gd tr.past td{opacity:.5}
+#gd tr.skipped .tt{text-decoration:line-through;color:var(--faint)}
+#gd td.act{white-space:nowrap;text-align:right}
+#gd td.act button{background:var(--primary);color:var(--primary-text);border:1px solid var(--primary);
+ padding:.3em .75em;border-radius:.45em;font-size:.85em;font-weight:600;margin:.1em 0 .1em .3em}
+#gd td.act button.sub{background:var(--card);color:var(--primary)}
+#gd td.act button.cancel{background:var(--card);color:var(--danger);border-color:var(--danger)}
+#gd td.act button.undo{background:var(--card);color:var(--muted);border-color:var(--line)}
+#gd tr.det td{background:var(--primary-weak);padding:.7em .8em;font-size:.92em;line-height:1.65}
+#gd tr.det img{float:right;width:min(240px,45%);height:auto;border-radius:.4em;
+ margin:0 0 .4em .7em}
+#gd tr.det .d-pfm{font-weight:700;margin-bottom:.3em}
+#gd tr.det .d-desc{white-space:pre-wrap;word-break:break-word}
+#gd tr.det .d-link{display:inline-block;margin-top:.5em;font-weight:600}
+#gd tr.det .d-meta{color:var(--muted);font-size:.85em;margin-top:.3em}
+/* 聴く */
+#lv-player{display:none;position:fixed;left:0;right:0;bottom:0;z-index:30;background:var(--card);
+ border-top:2px solid var(--onair);box-shadow:0 -2px 10px rgba(0,0,0,.12);
+ padding:.45em max(1.1em,env(safe-area-inset-right)) calc(.45em + env(safe-area-inset-bottom)) max(1.1em,env(safe-area-inset-left))}
+#lv-player.on{display:block}
+body.playing{padding-bottom:9.5em}
+#lv-toast{display:none;position:fixed;left:50%;transform:translateX(-50%);z-index:31;
+ bottom:calc(1em + env(safe-area-inset-bottom));max-width:min(30em,92vw);padding:.5em 1em;
+ border-radius:.5em;background:var(--text);color:var(--bg);font-size:.9em;box-shadow:0 2px 10px rgba(0,0,0,.2)}
+#lv-toast.on{display:block} #lv-toast.err{background:var(--danger);color:#fff}
+body.playing #lv-toast{bottom:calc(9.5em + env(safe-area-inset-bottom))}
+#lv-player .in{max-width:60em;margin:0 auto}
+#lv-player .nowbox{flex:1;min-width:0;text-decoration:none;color:var(--text);line-height:1.35}
+/* 左に番組画像、右に番組名と再生の操作盤。画像は左端へ寄せる(余白 1.1em のうち .8em を詰める) */
+#lv-player .top{display:flex;gap:.6em;align-items:center}
+#lv-player .rt{flex:1;min-width:0}
+#lv-player #lv-art{display:none;width:auto;height:auto;max-width:min(34vw,9em);max-height:5.7em;border-radius:.35em;flex:none;margin-left:-.8em}
+#lv-player #lv-art.on{display:block}
+#lv-player .now{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;font-weight:700;overflow:hidden;overflow-wrap:anywhere}
+#lv-player .sub2{display:block;color:var(--muted);font-size:.8em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#lv-player audio{display:none}
+#lv-player .ctl{display:flex;align-items:center;gap:.7em;margin-top:.35em}
+#lv-player #lv-play{width:2.6em;height:2.6em;padding:0;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;
+ background:var(--primary);border-color:var(--primary);color:var(--primary-text)}
+#lv-play svg{width:1.4em;height:1.4em;fill:currentColor}
+#lv-time{flex:1;min-width:0;font-size:.9em;font-variant-numeric:tabular-nums;white-space:nowrap}
+#lv-player #lv-air{display:none;flex:none;padding:.25em .4em;color:var(--muted);border-color:transparent;background:none;line-height:0}
+#lv-player #lv-air.on{display:block} #lv-player #lv-air.act{color:var(--primary)}
+#lv-air svg{width:1.5em;height:1.5em;fill:currentColor}
+@media(max-width:560px){#lv-player #lv-air.on + #lv-volbox{display:none}}
+#lv-volbox{display:flex;align-items:center;gap:.2em;flex:none;color:var(--muted)} #lv-volbox.off{display:none}
+#lv-volbox svg{width:1.2em;height:1.2em;fill:currentColor} #lv-vol{width:4.5em;accent-color:var(--muted)}
+#lv-player .row{display:flex;gap:.6em;align-items:center}
+#lv .np{display:block;font-size:.85em;color:var(--text);overflow-wrap:anywhere}
+#lv .np .end{color:var(--muted);margin-left:.4em;white-space:nowrap}
+#lv-player button{background:var(--card);color:var(--danger);border:1px solid var(--danger);
+ padding:.3em .9em;border-radius:.45em;font-size:.85em;font-weight:600}
+#lv-seek{display:none;align-items:center;gap:.4em;margin-top:.35em}
+#lv-seek.on{display:flex}
+#lv-seek input{flex:1;min-width:0;accent-color:var(--primary)}
+#lv-player #lv-seek button{color:var(--primary);border-color:var(--primary);padding:.3em .5em;white-space:nowrap}
+body.playing.seeking{padding-bottom:12em}
+#lv li{display:flex;align-items:center;gap:.6em}
+#lv .bt{display:flex;flex-direction:column;gap:.3em}
+#lv .lt{flex:1;min-width:0}
+#lv .fq{color:var(--faint);font-size:.85em;margin-left:.4em;font-variant-numeric:tabular-nums}
+#lv .st{display:block;font-size:.8em;color:var(--muted)}
+#lv .st.rec{color:var(--onair);font-weight:600} #lv .st.ls{color:var(--ok);font-weight:600}
+#lv button{background:var(--primary);color:var(--primary-text);border:1px solid var(--primary);
+ padding:.35em 1em;border-radius:.45em;font-size:.88em;font-weight:600;white-space:nowrap}
+#lv li.playing{background:var(--onair-weak)}
+"""
+
+# 再生中のプレーヤー。どのタブを見ていても画面の下に出す(タブの外に置く)
+PLAYER_HTML = r"""
+<div id="lv-player"><div class="in"><div class="top">
+<img id="lv-art" alt="">
+<div class="rt"><div class="row">
+<a class="nowbox" href="#live" title="聴くタブを開く"><span class="now" id="lv-now"></span>
+<span class="sub2" id="lv-sub"></span></a>
+<button id="lv-stop">止める</button></div>
+<div class="ctl"><button id="lv-play" aria-label="再生"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="lv-icon" d="M7 4l13 8-13 8z"/></svg></button>
+<span id="lv-time"></span>
+<button id="lv-air" title="AirPlay で出力先を選ぶ" aria-label="AirPlay"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13h-4l-1.7-2H19V6H5v9h3.7L7 17H3zM12 14l6 7H6z"/></svg></button>
+<label id="lv-volbox" title="音量"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 5V4L8 9zM16 8a5 5 0 0 1 0 8z"/></svg><input type="range" id="lv-vol" min="0" max="1" step="0.05" value="1" aria-label="音量"></label></div>
+<audio id="lv-audio" playsinline x-webkit-airplay="allow"></audio></div></div>
+<div id="lv-seek"><button id="lv-back" title="30秒戻る">-30秒</button>
+<input type="range" id="lv-pos" min="0" max="1" step="1" value="0" aria-label="再生位置">
+<button id="lv-fwd" title="30秒進む">+30秒</button>
+<button id="lv-tolive" title="いまの放送に切り替える">放送中へ</button></div></div></div>
+<div id="lv-toast"></div>
+"""
+
+LIVE_SECTION = r"""
+<h2>いま放送中 <button id="lv-reload" class="reload">↻ 更新</button></h2>
+<details class="howto"><summary>使い方</summary>FM で受信できる局と、いま放送中の番組が並びます。番組表の放送中の行にある「聴く」からも再生できます。再生中は画面の下にプレーヤーが出て、ほかのタブを見ながら聴けます。別の局の「聴く」を押すと、前の局は止まって切り替わります。<br>録音中の局は、その録音の音を少し遅れて(20〜30秒ほど)聴けます。録音には影響しません。「最初から聴く」を押すと、録音の頭から聴けます。下のつまみで好きな位置に動かせ(時刻は「いまの位置 / 録音済みの長さ」)、録音が終わっても続きを聴けます。「放送中へ」でいまの放送に切り替わります。<br>録音していない局は、空いているチューナーで受信して聴きます。次の録音の少し前に自動で止まり、録音が優先されます。聴き終わったら「止める」を押してください(閉じたままでも数分で自動で止まります)。</details>
+<div id="lv-msg" class="msg"></div>
+<ul id="lv"></ul>
+<script>
+(function(){
+  const list=document.getElementById('lv'), msg=document.getElementById('lv-msg'),
+        player=document.getElementById('lv-player'), audio=document.getElementById('lv-audio'),
+        nowEl=document.getElementById('lv-now'), subEl=document.getElementById('lv-sub'),
+        stopBtn=document.getElementById('lv-stop');
+  let cur=null, hls=null, waitTimer=null, S=null;
+  function say(t,err){ msg.textContent=t; msg.className='msg '+(err?'err':'ok');
+    // 聴くタブ以外(番組表など)から操作したときは、画面の下に短く出す
+    if(t&&!document.getElementById('tab-live').classList.contains('on')){
+      const ts=document.getElementById('lv-toast'); ts.textContent=t;
+      ts.className='on'+(err?' err':''); clearTimeout(say.tm);
+      say.tm=setTimeout(()=>{ ts.className=''; },err?6000:2500); } }
+  function el(tag,cls,text){ const e=document.createElement(tag); if(cls) e.className=cls;
+    if(text!==undefined) e.textContent=text; return e; }
+  function hm(epoch){ const d=new Date(epoch*1000);
+    return ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2); }
+  function untilHm(min){ return hm(Date.now()/1000+min*60); }
+  // Safari(iPhone の Chrome なども中身は Safari)は標準で HLS を再生できる。
+  // パソコンの Chrome などは「できるかも」と答えても再生できないことがあるので hls.js を使う
+  function native(){ return audio.canPlayType('application/vnd.apple.mpegurl')!==''
+    && !/Chrome\/|Chromium|Firefox|Edg\//.test(navigator.userAgent); }
+  function loadHlsJs(){ return new Promise((ok,ng)=>{
+    if(window.Hls) return ok();
+    const sc=document.createElement('script');
+    sc.src='https://cdn.jsdelivr.net/npm/hls.js@1.5.13/dist/hls.min.js';
+    sc.onload=ok; sc.onerror=()=>ng(new Error('hls.js を読み込めません')); document.head.appendChild(sc); }); }
+  function detach(){ if(hls){ hls.destroy(); hls=null; } audio.pause(); audio.removeAttribute('src'); audio.load(); }
+  async function attach(url,full){
+    detach();
+    if(native()){ audio.src=url;
+      if(full) audio.addEventListener('loadedmetadata',()=>{
+        if(audio.seekable.length&&audio.currentTime>audio.seekable.start(0)+5) audio.currentTime=audio.seekable.start(0); },{once:true}); }
+    else{ await loadHlsJs();
+      if(!window.Hls.isSupported()) throw new Error('このブラウザでは再生できません');
+      // 最新から3つ(約6秒)後ろを再生し、少しの遅れでは途切れないようにする
+      // (最初から聴くときは、遅れていても最新へ飛ばさない)
+      hls=new window.Hls(full?{startPosition:0,maxBufferLength:60}
+        :{liveSyncDurationCount:3,liveMaxLatencyDurationCount:10,maxBufferLength:30});
+      hls.loadSource(url); hls.attachMedia(audio);
+      // 途切れて止まったら、最新の少し後ろから再開する
+      hls.on(window.Hls.Events.ERROR,(ev,d)=>{ if(d.fatal){
+        if(d.type===window.Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad(); else hls.recoverMediaError(); } }); }
+    try{ await audio.play(); }catch(e){ say('▶ を押して再生してください'); }
+  }
+  // プレイリストができる(=音が届き始める)まで待ってから再生する
+  function waitReady(url, n){
+    clearTimeout(waitTimer);
+    fetch(url,{credentials:'include',cache:'no-store'}).then(r=>r.ok?r.text():'').then(t=>{
+      // 区切り(約2秒)が4つ以上たまってから再生する。始めてすぐ再生すると
+      // 手元に音が足りず、最初の数秒で途切れやすい
+      const segs=(t.match(/#EXTINF/g)||[]).length;
+      if(cur&&cur.url===url&&segs>=(cur.full?1:4)){ subEl.textContent=cur.sub;
+        attach(url,cur.full).catch(e=>say(e.message,true)); }
+      else if(cur&&cur.url===url){
+        if(n>40){ say('音が届きません。しばらくして「更新」を押してください',true); return; }
+        subEl.textContent='受信を始めています…('+(n*2)+'秒)';
+        waitTimer=setTimeout(()=>waitReady(url,n+1),2000); }
+    }).catch(()=>{ waitTimer=setTimeout(()=>waitReady(url,n+1),2000); });
+  }
+  // 再生中の番組を、ページの題名・アイコン・OS の「再生中」表示に出す
+  const favEl=document.getElementById('favicon'), favBase=favEl?favEl.getAttribute('href'):'';
+  const playSvg='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#d92d20"/><path d="M24 17 L49 32 L24 47 Z" fill="#fff"/></svg>');
+  // プレーヤー左の画像: 番組の画像 → 無い・読めないときは局のロゴ → それも無ければ出さない
+  const artEl=document.getElementById('lv-art'); let artList=[], artKey='';
+  function artNext(){ const u=artList.shift();
+    if(u) artEl.src=u; else { artEl.classList.remove('on'); artEl.removeAttribute('src'); } }
+  artEl.onload=()=>artEl.classList.add('on');
+  artEl.onerror=()=>{ if(artEl.getAttribute('src')) artNext(); };
+  function setArt(list){ list=list.filter(u=>u); const k=list.join(' ');
+    if(k===artKey) return; artKey=k; artList=list; artNext(); }
+  function nowPlaying(){
+    const st=cur&&S&&S.stations.find(x=>x.sid===cur.sid);
+    if(!cur){ window.fmrecPlaying=false; setArt([]);
+      if(window.fmrecBaseTitle) document.title=window.fmrecBaseTitle;
+      if(favEl) favEl.setAttribute('href',favBase);
+      if('mediaSession' in navigator) navigator.mediaSession.metadata=null; return; }
+    if(!st) return;
+    // 最初から聴いているときは、放送が次の番組に進んでも録音の番組名のまま
+    const prog=cur.full?cur.title:(st.now&&st.now.title?st.now.title:'');
+    window.fmrecPlaying=true;
+    const img=cur.full?cur.img:(st.now&&st.now.img);
+    setArt([/^https?:/.test(img||'')?img:'', st.logo]);
+    document.title='▶ '+(prog?prog+' - ':'')+st.name;
+    if(favEl) favEl.setAttribute('href', st.logo||playSvg);
+    nowEl.textContent=(prog?prog+' - ':'')+st.name+' '+st.freq.toFixed(1)+'MHz';
+    if('mediaSession' in navigator && window.MediaMetadata){
+      const art=[]; if(img) art.push({src:img});
+      if(st.logo) art.push({src:st.logo});
+      try{ navigator.mediaSession.metadata=new MediaMetadata({
+        title: prog||st.name, artist: st.name+(st.now&&st.now.pfm?' / '+st.now.pfm:''),
+        album: 'fmrec ライブ', artwork: art }); }catch(e){}
+    }
+  }
+  function play(st, url, mode, tuner, sub, full, title){
+    clearTimeout(waitTimer); detach();
+    cur={sid:st.sid, url:url, mode:mode, tuner:tuner, sub:sub, full:!!full, title:title||'',
+      img:st.now&&st.now.img||''};
+    seekBox.classList.toggle('on',!!full); document.body.classList.toggle('seeking',!!full);
+    posEl.value=0; posEl.max=1; timeEl.textContent='';
+    nowEl.textContent=st.name+'  '+st.freq.toFixed(1)+'MHz';
+    stopBtn.textContent=(mode==='listen')?'止める':'閉じる';
+    player.classList.add('on'); document.body.classList.add('playing'); say('');
+    // ユーザー操作の中で一度 play() を呼んでおく(iPhone の自動再生制限のため)
+    audio.play().catch(()=>{});
+    waitReady(url,0); render(); nowPlaying();
+  }
+  // 再生位置のつまみ(最初から聴くとき)。iPhone の標準の操作盤には、
+  // 配信中の音だと位置のつまみが出ないので自前で用意する
+  const seekBox=document.getElementById('lv-seek'), posEl=document.getElementById('lv-pos'),
+        timeEl=document.getElementById('lv-time');
+  let dragging=false;
+  function clock(s){ s=Math.max(0,Math.floor(s)); const h=Math.floor(s/3600), m=Math.floor(s/60)%60;
+    return (h?h+':'+('0'+m).slice(-2):m)+':'+('0'+s%60).slice(-2); }
+  function range(){ const k=audio.seekable; return k.length?[k.start(0),k.end(k.length-1)]:null; }
+  // 再生ボタンなどは自前で出す。ブラウザ標準の操作盤は、録音の頭から聴いていても
+  // 「ライブブロードキャスト」と表示するなど紛らわしいため使わない
+  const playBtn=document.getElementById('lv-play'), iconEl=document.getElementById('lv-icon'),
+        volEl=document.getElementById('lv-vol');
+  function drawPlay(){ const p=audio.paused;
+    iconEl.setAttribute('d',p?'M7 4l13 8-13 8z':'M6 4h4v16H6zM14 4h4v16h-4z');
+    playBtn.setAttribute('aria-label',p?'再生':'一時停止'); }
+  ['play','pause','ended','emptied'].forEach(e=>audio.addEventListener(e,drawPlay));
+  playBtn.onclick=()=>{
+    if(!audio.paused){ audio.pause(); return; }
+    // いまの放送を聴いているときは、一時停止していた分を飛ばして最新に戻る
+    const r=range();
+    if(cur&&!cur.full&&r&&r[1]-audio.currentTime>12) audio.currentTime=Math.max(r[0],r[1]-6);
+    say(''); audio.play().catch(()=>{}); };
+  volEl.oninput=()=>{ audio.volume=+volEl.value; };
+  // iPhone / iPad は画面から音量を変えられない(本体のボタンで変える)ので出さない
+  const isIOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1);
+  // AirPlay: Mac の Safari だけ。使える機器が見つかったときに出す
+  // (iPhone / iPad はコントロールセンターから選べるので、幅を優先して出さない)
+  if(window.WebKitPlaybackTargetAvailabilityEvent&&!isIOS){
+    const airBtn=document.getElementById('lv-air');
+    audio.addEventListener('webkitplaybacktargetavailabilitychanged',
+      e=>airBtn.classList.toggle('on',e.availability==='available'));
+    audio.addEventListener('webkitcurrentplaybacktargetiswirelesschanged',
+      ()=>airBtn.classList.toggle('act',!!audio.webkitCurrentPlaybackTargetIsWireless));
+    airBtn.onclick=()=>audio.webkitShowPlaybackTargetPicker();
+  }
+  if(isIOS)
+    document.getElementById('lv-volbox').classList.add('off');
+  function drawPos(){
+    if(!cur) return;
+    if(!cur.full){ timeEl.textContent=audio.currentSrc&&audio.readyState>1?(audio.paused?'一時停止中':'● 放送中'):''; return; }
+    const r=range(); if(!r) return;
+    posEl.max=Math.max(1,Math.floor(r[1]-r[0]));
+    if(!dragging) posEl.value=Math.floor(audio.currentTime-r[0]);
+    timeEl.textContent=clock(+posEl.value)+' / '+clock(r[1]-r[0]);
+  }
+  function seekTo(sec){ const r=range(); if(!r) return;
+    audio.currentTime=Math.min(Math.max(r[0]+sec,r[0]),Math.max(r[0],r[1]-5)); drawPos(); }
+  posEl.addEventListener('input',()=>{ dragging=true; drawPos(); });
+  posEl.addEventListener('change',()=>{ dragging=false; seekTo(+posEl.value); });
+  function skip(d){ const r=range(); if(r) seekTo(audio.currentTime-r[0]+d); }
+  document.getElementById('lv-back').onclick=()=>skip(-30);
+  document.getElementById('lv-fwd').onclick=()=>skip(30);
+  // 最初から聴いている途中で、いまの放送に切り替える(録音が終わっていれば
+  // 空いているチューナーで受信する。空きが無ければ案内だけ出て再生は続く)
+  document.getElementById('lv-tolive').onclick=()=>{
+    const st=cur&&S&&S.stations.find(x=>x.sid===cur.sid); if(st) start(st); };
+  audio.addEventListener('timeupdate',drawPos);
+  setInterval(drawPos,1000);
+  async function start(st, full){
+    const fs=full&&st.stream&&st.stream.full_url?st.stream:null;
+    if(full&&!fs){ say('この録音は最初から聴けません',true); return; }
+    say(st.name+' を準備中…');
+    // 別の局を空きチューナーで聴いていたら、先にそちらを止める(チューナーを空ける)
+    if(cur&&cur.mode==='listen'&&cur.sid!==st.sid){
+      const c=cur; cur=null; clearTimeout(waitTimer); detach();
+      try{ await fetch('api/live/stop',{method:'POST',credentials:'include',
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({tuner:c.tuner})}); }catch(e){}
+    }
+    if(fs){ play(st,fs.full_url,'rec',fs.tuner,'録音の最初から聴いています(tuner'+fs.tuner+')',true,fs.title); load(true); return; }
+    try{
+      const r=await fetch('api/live/start',{method:'POST',credentials:'include',
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({sid:st.sid})});
+      const d=await r.json();
+      if(!r.ok||d.error){ say(d.error||('HTTP '+r.status),true); load(true); return; }
+      const sub=d.mode==='rec'?'録音中の音を聴いています(tuner'+d.tuner+')'
+        :'tuner'+d.tuner+' で受信'+(d.minutes&&d.minutes<1440?'('+untilHm(d.minutes)+' まで)':'');
+      play(st,d.url,d.mode,d.tuner,sub); load(true);
+    }catch(e){ say(String(e),true); }
+  }
+  stopBtn.onclick=async function(){
+    if(!cur) return;
+    const c=cur; cur=null; clearTimeout(waitTimer); detach(); player.classList.remove('on');
+    document.body.classList.remove('playing','seeking'); nowPlaying();
+    if(c.mode==='listen'){
+      say('止めています…');
+      try{ await fetch('api/live/stop',{method:'POST',credentials:'include',
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({tuner:c.tuner})}); }catch(e){}
+      say('止めました');
+    }
+    load(true);
+  };
+  audio.addEventListener('ended',()=>{ if(cur) subEl.textContent='配信が終わりました'; });
+  function render(){
+    if(!S) return;
+    list.innerHTML='';
+    if(!S.stations.length){ list.appendChild(el('li','','FMで受信できる局がありません')); return; }
+    S.stations.forEach(st=>{
+      const li=el('li'), lt=el('div','lt');
+      lt.appendChild(el('span','name',st.name)); lt.appendChild(el('span','fq',st.freq.toFixed(1)+'MHz'));
+      if(st.now&&st.now.title){
+        // いま放送中の番組(番組表から)
+        const np=el('span','np',st.now.title);
+        if(st.now.end) np.appendChild(el('span','end','〜'+st.now.end.slice(8,10)+':'+st.now.end.slice(10,12)));
+        lt.appendChild(np);
+      }
+      let label, cls='st', can=true;
+      if(st.stream){
+        const x=st.stream;
+        if(x.mode==='rec'){ label='録音中「'+(x.title||'')+'」'+(x.until?' 〜'+hm(x.until):''); cls+=' rec'; }
+        else { label='受信中(tuner'+x.tuner+')'+(x.until&&x.until-Date.now()/1000<86400?' 〜'+hm(x.until):''); cls+=' ls'; }
+      } else if(st.free){ const f=st.free;
+        label='tuner'+f.tuner+'('+f.type+') で '
+          +(f.stop==='none'?'聴けます(止めるまで)':untilHm(f.minutes)+' まで'
+          +(f.stop==='rec'?'(このあと録音があるため)':'(1回の上限 '+Math.round(f.minutes/60*10)/10+'時間)')); }
+      else { can=false; label=S.streams.some(x=>x.mode==='listen')
+        ?'チューナーは他の局で使用中(そちらを止めると聴けます)'
+        :'空いているチューナーがありません(録音中か、まもなく予約あり)'; }
+      lt.appendChild(el('span',cls,label)); li.appendChild(lt);
+      const here=cur&&cur.sid===st.sid, playing=here&&!cur.full;
+      if(here) li.classList.add('playing');
+      const b=el('button','',playing?'再生中':'聴く'); b.disabled=!can||playing;
+      b.onclick=()=>start(st);
+      const bt=el('div','bt'); bt.appendChild(b);
+      if(st.stream&&st.stream.full_url){
+        const on=here&&cur.full&&cur.url===st.stream.full_url;
+        const f=el('button','',on?'再生中':'最初から聴く'); f.disabled=on;
+        f.onclick=()=>start(st,true); bt.appendChild(f); }
+      li.appendChild(bt); list.appendChild(li);
+    });
+  }
+  async function load(keepMsg){
+    try{
+      const r=await fetch('api/live',{credentials:'include',cache:'no-store'}); const d=await r.json();
+      if(!r.ok||d.error){ say(d.error||('HTTP '+r.status),true); return; }
+      S=d; if(!keepMsg&&!cur) say('');
+      // 聴いていた配信が無くなった(録音のために止められた等)
+      if(cur&&cur.mode==='listen'&&!d.streams.some(x=>x.tuner===cur.tuner)
+         &&!d.stations.some(x=>x.stream&&x.stream.tuner===cur.tuner)){
+        subEl.textContent='配信が終わりました(録音が始まったか、時間になりました)';
+      }
+      render(); nowPlaying();
+    }catch(e){ say(String(e),true); }
+  }
+  document.getElementById('lv-reload').onclick=()=>load();
+  // 番組表の「聴く」から: 聴くタブに切り替えて、その局を再生する
+  window.fmrecLivePlay=async function(sid, full){
+    // iPhone はタップの直後でないと再生できないので、先に一度 play() しておく
+    audio.play().catch(()=>{});
+    // 番組表などから: タブはそのままで、画面下のプレーヤーで再生する
+    await load(true);
+    const st=S&&S.stations.find(x=>x.sid===sid);
+    if(!st){ say('この局は FM で聴けません',true); return; }
+    if(cur&&cur.sid===sid&&!full&&!cur.full) return;
+    if(full&&cur&&cur.full&&st.stream&&cur.url===st.stream.full_url) return;
+    start(st,full);
+  };
+  let loaded=false;
+  window.fmrecLiveTab=function(){ if(!loaded){ loaded=true; load(); } else load(true); };
+  // 聴くタブを開いているとき、または再生中(番組が変わったら題名を更新するため)
+  setInterval(()=>{ if(cur||document.getElementById('tab-live').classList.contains('on')) load(true); },30000);
+})();
+</script>
+"""
+
+
+GUIDE_SECTION = """
+<h2>番組表から予約 <button id="gd-reload" class="reload">↻ 更新</button></h2>
+<div class="gd-ctl">
+<select id="gd-st"></select><select id="gd-day"></select>
+<label><input type="checkbox" id="gd-past"> 放送済みも表示</label>
+</div>
+<details class="howto"><summary>使い方</summary>番組名をタップすると詳細が開きます。<br>「録音」はその回だけ、「毎週」は番組名と局をキーワードに1行足します。<br>「取消」はその回だけ録らないようにします(キーワードはそのまま)。<br>押すと予約の更新が走るので、数十秒かかります。番組表は予約の更新のたびに新しくなります。</details>
+<div id="gd-msg" class="msg"></div>
+<table id="gd"></table>
+<pre id="gd-out" class="term"></pre>
+<script>
+(function(){
+  const selSt=document.getElementById('gd-st'), selDay=document.getElementById('gd-day'),
+        chkPast=document.getElementById('gd-past'), tbl=document.getElementById('gd'),
+        msg=document.getElementById('gd-msg'), out=document.getElementById('gd-out');
+  let G=null, busy=false;
+  const WD='日月火水木金土';
+  function say(t,err){ msg.textContent=t; msg.className='msg '+(err?'err':'ok'); }
+  function hm(s){ return s.slice(8,10)+':'+s.slice(10,12); }
+  function dayLabel(d){
+    const dt=new Date(+d.slice(0,4), +d.slice(4,6)-1, +d.slice(6,8));
+    return (+d.slice(4,6))+'/'+(+d.slice(6,8))+'('+WD[dt.getDay()]+')';
+  }
+  function el(tag, cls, text){ const e=document.createElement(tag);
+    if(cls) e.className=cls; if(text!==undefined) e.textContent=text; return e; }
+  async function load(keepMsg){
+    if(!keepMsg) say('番組表を読み込み中…');
+    try{
+      const r=await fetch('api/guide',{credentials:'include'}); const d=await r.json();
+      if(!r.ok||d.error){ say(d.error||('HTTP '+r.status),true);
+        // 認証なしの運用(設定APIが無効)なら、最初の画面を Podcast にする
+        if(r.status===403&&!location.hash&&window.fmrecShowTab) window.fmrecShowTab('podcast');
+        return; }
+      G=d; if(!keepMsg) say('');
+      const keepSt=selSt.value;
+      selSt.innerHTML='';
+      const sids=new Set(G.programs.map(g=>g.sid));
+      G.stations.filter(s=>sids.has(s.sid)).forEach(s=>{
+        const o=el('option','',s.name+' ('+s.sid+')'); o.value=s.sid; selSt.appendChild(o); });
+      if(keepSt && sids.has(keepSt)) selSt.value=keepSt;
+      fillDays(true);
+    }catch(e){ say('読み込み失敗: '+e,true); }
+  }
+  function fillDays(keep){
+    const keepDay=keep?selDay.value:'';
+    const days=[...new Set(G.programs.filter(g=>g.sid===selSt.value).map(g=>g.day))].sort();
+    selDay.innerHTML='';
+    days.forEach(d=>{ const o=el('option','',dayLabel(d)); o.value=d; selDay.appendChild(o); });
+    // 既定は「まだ終わっていない番組がある最初の日」
+    const first=days.find(d=>G.programs.some(g=>g.sid===selSt.value&&g.day===d&&!g.past));
+    selDay.value=(keepDay&&days.includes(keepDay))?keepDay:(first||days[0]||'');
+    render();
+  }
+  function render(){
+    tbl.innerHTML='';
+    const list=G.programs.filter(g=>g.sid===selSt.value&&g.day===selDay.value
+                                 &&(chkPast.checked||!g.past));
+    if(!list.length){ const tr=el('tr'); tr.appendChild(el('td','',
+      chkPast.checked?'番組がありません':'この日はすべて放送済みです(「放送済みも表示」で表示)'));
+      tbl.appendChild(tr); return; }
+    list.forEach(g=>{
+      const tr=el('tr', (g.past?'past ':'')+(g.skipped?'skipped ':'')
+        +((g.recording||[]).length?'recording':''));
+      tr.appendChild(el('td','tm',hm(g.start)+'-'+hm(g.end)));
+      const td=el('td'); const tt=el('span','tt'+(g.has_detail?' has':''),g.title);
+      tt.onclick=()=>toggleDetail(tr,g,tt); td.appendChild(tt);
+      if(g.pfm) td.appendChild(el('span','pfm',g.pfm));
+      const rec=(g.recording||[]);
+      if(rec.length) td.appendChild(el('span','bd rc','● 録音中 '+rec.join(' / ')));
+      else if(g.onair) td.appendChild(el('span','bd oa','放送中'));
+      if(g.skipped) td.appendChild(el('span','bd sk','取消済み'));
+      else if(g.booked.length&&!rec.length) td.appendChild(el('span','bd bk','予約済み '+g.booked.join(' / ')));
+      if(g.manual&&!g.skipped) td.appendChild(el('span','bd mn','個別に指定'+(g.booked.length?'':'(反映待ち)')));
+      // なぜ予約されたか(どのキーワードが、どの欄に当たったか)
+      if(g.why&&g.why.kw&&!g.skipped){
+        const w=el('span','why'); w.appendChild(el('b','','キーワード「'+g.why.kw+'」'));
+        w.appendChild(document.createTextNode(' が'+g.why.where+'に一致'));
+        if(g.why.snip) w.appendChild(el('span','snip',g.why.snip));
+        td.appendChild(w);
+      } else if('why' in g && !g.why && g.own && !g.manual && !g.past && !g.skipped){
+        // 予約はあるが、いまの番組表ではどのキーワードにも当たらない
+        td.appendChild(el('span','why','いまはどのキーワードにも当たっていません(以前の予約が残っています。次の予約の更新で取り消されます)'));
+      }
+      tr.appendChild(td);
+      const ta=el('td','act');
+      const btn=(label,cls,fn,dis,tip)=>{ const b=el('button',cls,label); b.onclick=fn;
+        if(dis){ b.disabled=true; } if(tip) b.title=tip; ta.appendChild(b); };
+      const canListen=window.fmrecLivePlay&&(G.fm||[]).indexOf(g.sid)>=0;
+      if(rec.some(k=>k.indexOf('tuner')===0)&&canListen){
+        // FM で録音中なら、その場で追いかけて聴ける。録音の頭からも聴ける
+        btn('聴く','',()=>window.fmrecLivePlay(g.sid));
+        if((G.full||[]).indexOf(g.sid)>=0) btn('最初から','sub',()=>window.fmrecLivePlay(g.sid,true));
+      }else if(g.onair&&canListen){
+        // 放送中: 空いているチューナーで聴ける(録音・取消のボタンも並べる)
+        btn('聴く','',()=>window.fmrecLivePlay(g.sid));
+        if(g.skipped) btn('取消を戻す','undo',()=>act('clear',g));
+        else if(g.booked.length||g.manual) btn('取消','cancel',()=>{ if(confirm('「'+g.title+'」('+dayLabel(g.day)+' '+hm(g.start)+
+          ')の録音を取り消しますか?\\nキーワードはそのまま残ります。')) act('skip',g); });
+        else btn('録音','sub',()=>act('add',g));
+      }else if(g.skipped){
+        btn('取消を戻す','undo',()=>act('clear',g));
+      }else if(g.booked.length||g.manual){
+        btn('取消','cancel',()=>{ if(confirm('「'+g.title+'」('+dayLabel(g.day)+' '+hm(g.start)+
+          ')の録音を取り消しますか?\\nキーワードはそのまま残ります。')) act('skip',g); });
+      }else{
+        const noTf=g.past&&g.ts_ng;
+        btn('録音','',()=>act('add',g), noTf, noTf?'タイムフリー配信が無いため録れません':'');
+        btn('毎週','sub',()=>weekly(g));
+      }
+      tr.appendChild(ta); tbl.appendChild(tr);
+    });
+  }
+  // 番組名をタップすると、その下に詳細(出演者・番組内容・画像・番組サイト)を開く
+  async function toggleDetail(tr,g,tt){
+    const nx=tr.nextElementSibling;
+    if(nx&&nx.classList.contains('det')){ nx.remove(); tt.classList.remove('open'); return; }
+    tt.classList.add('open');
+    const row=el('tr','det'), td=el('td'); td.colSpan=3; row.appendChild(td);
+    tr.after(row);
+    const meta=dayLabel(g.day)+' '+hm(g.start)+'-'+hm(g.end)+
+      (g.ts_ng?' / タイムフリー配信なし':'');
+    if(!g.has_detail){ td.appendChild(el('div','d-meta',meta+' / 番組の詳細情報はありません')); return; }
+    td.appendChild(el('div','d-meta','読み込み中…'));
+    try{
+      const r=await fetch('api/program?pid='+encodeURIComponent(g.pid),{credentials:'include'});
+      const d=await r.json(); td.innerHTML='';
+      if(!r.ok||d.error){ td.appendChild(el('div','d-meta',d.error||('HTTP '+r.status))); return; }
+      if(d.img){ const im=el('img'); im.src=d.img; im.alt=''; im.loading='lazy';
+        im.onerror=()=>im.remove(); td.appendChild(im); }
+      if(d.pfm) td.appendChild(el('div','d-pfm',d.pfm));
+      if(d.desc) td.appendChild(el('div','d-desc',d.desc));
+      if(d.url){ const a=el('a','d-link','番組サイトを開く ↗'); a.href=d.url;
+        a.target='_blank'; a.rel='noopener noreferrer'; td.appendChild(a); }
+      td.appendChild(el('div','d-meta',meta));
+    }catch(e){ td.innerHTML=''; td.appendChild(el('div','d-meta','取得失敗: '+e)); }
+  }
+  async function post(path, body){
+    if(busy){ say('処理中です。少し待ってください',true); return; }
+    busy=true; tbl.querySelectorAll('button').forEach(b=>b.disabled=true);
+    say('予約を更新中(数十秒かかります)…'); out.textContent='';
+    try{
+      const r=await fetch(path,{method:'POST',credentials:'include',
+        headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      const d=await r.json();
+      if(!r.ok||d.error){ say(d.error||('HTTP '+r.status),true); }
+      else{ out.textContent=d.output||''; say(d.ok?'予約を更新しました':'予約処理でエラー',!d.ok); }
+    }catch(e){ say('失敗: '+e,true); }
+    busy=false;
+    await load(true);
+    if(window.fmrecReloadStatus) window.fmrecReloadStatus();
+    if(window.fmrecReloadKeywords) window.fmrecReloadKeywords();
+  }
+  function act(op,g){ return post('api/manual',{op:op,pid:g.pid}); }
+  function weekly(g){
+    const kw=prompt('毎週録音するキーワード(番組名・出演者に部分一致)。\\n'+
+      '局は「'+selSt.options[selSt.selectedIndex].text+'」に限定します。必要なら直してください。', g.kw);
+    if(kw&&kw.trim()) return post('api/weekly',{sid:g.sid,kw:kw.trim()});
+  }
+  selSt.onchange=()=>fillDays(false); selDay.onchange=render; chkPast.onchange=render;
+  document.getElementById('gd-reload').onclick=()=>load(false);
+  load();
+})();
+</script>
+"""
+
 def write_index(out_dir, base_url, feed_title, main_feeds, station_feeds,
                 program_feeds, keyword_feeds=()):
     """フィード一覧の index.html を生成する。"""
@@ -674,7 +1364,10 @@ def write_index(out_dir, base_url, feed_title, main_feeds, station_feeds,
         # podcast:// スキームは iOS/macOS の純正Podcastアプリを直接開く
         http = f"{base_url}/{fname}"
         pod = re.sub(r"^https?://", "podcast://", http)
+        # podcast:// はアプリ側で http:// に置き換えられる(macOS で確認)。
+        # https で配信している場合に備えて、URL をコピーするボタンも付ける
         return (f'<a class="sub" href="{escape(pod)}">Podcastで購読</a> '
+                f'<button class="copy" data-url="{escape(http)}">URLをコピー</button> '
                 f'<a class="url" href="{escape(http)}">{escape(fname)}</a>')
 
     def section(title, feeds):
@@ -686,102 +1379,149 @@ def write_index(out_dir, base_url, feed_title, main_feeds, station_feeds,
             for name, fname, n in feeds if n > 0)
         return f"<h2>{escape(title)}</h2><ul>{rows}</ul>"
 
+    # ページ題名(タブ名を後ろに付ける)を JS に渡す。f-string の {} の中に
+    # バックスラッシュを書けない(Python 3.8)ので先に作っておく
+    title_js = json.dumps(feed_title, ensure_ascii=False).replace("</", "<\\/")
     html = f"""<!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{escape(feed_title)} - フィード一覧</title>
-<style>
-body{{font-family:-apple-system,sans-serif;margin:1.2em;line-height:1.7;
-     background:#fafafa;color:#222}}
-h1{{font-size:1.3em}} h2{{font-size:1.05em;margin-top:1.4em;color:#555;
-     border-bottom:1px solid #ddd}}
-ul{{list-style:none;padding:0}} li{{padding:.45em 0;border-bottom:1px solid #eee}}
-.name{{font-weight:600}} .n{{color:#888;font-size:.85em;margin:0 .6em}}
-.sub{{display:inline-block;background:#6b46c1;color:#fff;padding:.15em .7em;
-     border-radius:1em;text-decoration:none;font-size:.85em}}
-.url{{color:#999;font-size:.75em;text-decoration:none;margin-left:.5em}}
-#kw-box textarea{{width:100%;box-sizing:border-box;font:.95em/1.5 ui-monospace,monospace;
-     padding:.5em;border:1px solid #ccc;border-radius:.4em}}
-.btns{{margin:.6em 0}} .btns button{{background:#6b46c1;color:#fff;border:0;
-     padding:.5em 1em;border-radius:.4em;font-size:.95em;margin-right:.5em}}
-.btns button:disabled{{background:#bbb}} #kw-msg{{font-size:.9em}}
-#kw-out,#pc-out{{background:#222;color:#ddd;font-size:.75em;padding:.6em;border-radius:.4em;
-     white-space:pre-wrap;max-height:16em;overflow:auto}} #kw-out:empty,#pc-out:empty{{display:none}}
-.hint{{font-size:.85em;color:#666}} code{{background:#eee;padding:0 .3em;border-radius:.2em}}
-#st-out{{background:#f4f4f8;color:#222;font-size:.78em;padding:.6em;border-radius:.4em;
-     white-space:pre-wrap;line-height:1.45;border:1px solid #e0e0e8}}
-#st-out.warn{{background:#fff3f3;border-color:#e88;border-width:2px}}
-button.mini{{background:#888;color:#fff;border:0;padding:.15em .6em;border-radius:.8em;
-     font-size:.7em;vertical-align:middle;margin-left:.5em}}
-</style></head><body>
+<title>{escape(feed_title)}</title>
+<link rel="icon" id="favicon" href="podcast.png">
+<link rel="apple-touch-icon" href="podcast.png">
+<style>{PAGE_CSS}</style></head><body>
+{PLAYER_HTML}
+<header class="top">
 <h1>{escape(feed_title)}</h1>
-<p>「Podcastで購読」をタップすると純正Podcastアプリに登録されます。</p>
+<nav class="tabs">
+<a href="#guide" data-tab="guide">番組表</a>
+<a href="#keywords" data-tab="keywords">キーワード</a>
+<a href="#live" data-tab="live">聴く</a>
+<a href="#status" data-tab="status">予約状況<span class="dot" id="st-dot">!</span></a>
+<a href="#podcast" data-tab="podcast">Podcast</a>
+</nav>
+</header>
+
+<section class="tab" id="tab-guide">
+{GUIDE_SECTION}
+</section>
+
+<section class="tab" id="tab-live">
+{LIVE_SECTION}
+</section>
+
+<section class="tab" id="tab-status">
+<h2>録音・予約の状況 <button id="st-reload" class="reload">↻ 更新</button></h2>
+<pre id="st-out">読み込み中…</pre>
+</section>
+
+<section class="tab" id="tab-podcast">
+<p class="hint">「Podcastで購読」をタップすると純正Podcastアプリに登録されます。登録した番組が更新されない・開けないときは、「URLをコピー」で<code>https://</code> のURLをコピーし、Podcastアプリに直接貼り付けて登録してください(Mac: メニューの「ファイル」→「URLで番組をフォロー」/ iPhone: ライブラリ右上の「…」→「URLで番組をフォロー」)。「Podcastで購読」はアプリ側で<code>http://</code> に置き換えられることがあり、その場合は届きません。</p>
 {section("まとめて聴く", main_feeds)}
 {section("キーワード別", keyword_feeds)}
 {section("番組別", sorted(program_feeds))}
 {section("放送局別", sorted(station_feeds))}
 
-<h2>録音・予約の状況 <button id="st-reload" class="mini">更新</button></h2>
-<pre id="st-out">読み込み中…</pre>
-
-<h2>Podcastフィード</h2>
+<h2>フィードの再生成</h2>
 <div class="btns">
 <button id="pc-run">フィードを再生成</button>
-<span id="pc-msg"></span>
+<span id="pc-msg" class="msg"></span>
 </div>
-<p class="hint">録音完了時に自動更新されますが、局ロゴやアイコンを変えたとき、
-ファイルを手で消したときなどに手動で作り直せます。生成後はこのページを
-再読み込みしてください。</p>
-<pre id="pc-out"></pre>
+<p class="hint">録音完了時に自動更新されますが、局ロゴやアイコンを変えたとき、ファイルを手で消したときなどに手動で作り直せます。生成後はこのページを再読み込みしてください。</p>
+<pre id="pc-out" class="term"></pre>
+</section>
 
+<section class="tab" id="tab-keywords">
 <h2>録音キーワード</h2>
 <div id="kw-box">
-<p class="hint">1行1キーワード(番組名・出演者・番組内容に部分一致)。
-<code>@局ID</code> で局限定、<code>-語</code> で除外、行頭 <code>!</code> は全体除外、
-<code>once</code> で1日1回(再放送除外)、<code>time=06:00-07:00</code> で時間帯、
-行頭 <code>#</code> はコメント。</p>
-<textarea id="kw" rows="12" spellcheck="false" placeholder="読み込み中…"></textarea>
+<p class="hint">1行1キーワード(番組名・出演者・番組内容に部分一致)。<code>@局ID</code> で局限定、<code>-語</code> で除外、行頭 <code>!</code> は全体除外、<code>once</code> で1日1回(再放送除外)、<code>time=06:00-07:00</code> で時間帯、<code>nofeed</code> でキーワード別フィードを作らない、行頭 <code>#</code> はコメント。</p>
+<textarea id="kw" rows="16" spellcheck="false" placeholder="読み込み中…"></textarea>
 <div class="btns">
 <button id="kw-save">保存</button>
 <button id="kw-sched">保存して予約を更新</button>
-<span id="kw-msg"></span>
+<span id="kw-msg" class="msg"></span>
 </div>
-<pre id="kw-out"></pre>
+<pre id="kw-out" class="term"></pre>
 </div>
+</section>
 <script>
+// タブ切り替え。URL の #guide などで開くタブを決める(ブックマーク可)。
+// 既定は番組表。設定API(Basic認証)が使えない運用では Podcast を既定にする
+(function(){{
+  const tabs=[...document.querySelectorAll('nav.tabs a')];
+  function show(name){{
+    if(!document.getElementById('tab-'+name)) name='guide';
+    tabs.forEach(a=>a.classList.toggle('on', a.dataset.tab===name));
+    document.querySelectorAll('section.tab').forEach(s=>
+      s.classList.toggle('on', s.id==='tab-'+name));
+    if(name==='live'&&window.fmrecLiveTab) window.fmrecLiveTab();
+    // タブの題名(再生中は「聴く」側が再生中の番組名で上書きする)
+    const a=tabs.find(x=>x.dataset.tab===name);
+    window.fmrecBaseTitle={title_js}
+      +(a?' - '+a.firstChild.textContent:'');
+    if(!window.fmrecPlaying) document.title=window.fmrecBaseTitle;
+  }}
+  window.fmrecShowTab=show;
+  window.addEventListener('hashchange', ()=>show(location.hash.slice(1)));
+  show(location.hash.slice(1)||'guide');
+}})();
+// 「URLをコピー」: クリップボードへ。使えない環境では選択状態にして表示
+document.querySelectorAll('button.copy').forEach(function(b){{
+  b.addEventListener('click', function(){{
+    const url=b.dataset.url;
+    const done=function(){{ b.textContent='コピーしました'; b.classList.add('done');
+      setTimeout(function(){{ b.textContent='URLをコピー'; b.classList.remove('done'); }}, 2000); }};
+    const fallback=function(){{
+      const t=document.createElement('textarea'); t.value=url;
+      t.style.position='fixed'; t.style.opacity='0'; document.body.appendChild(t);
+      t.select(); let ok=false; try{{ ok=document.execCommand('copy'); }}catch(e){{}}
+      document.body.removeChild(t);
+      if(ok) done(); else window.prompt('このURLをコピーしてください', url);
+    }};
+    if(navigator.clipboard && window.isSecureContext){{
+      navigator.clipboard.writeText(url).then(done, fallback);
+    }} else {{ fallback(); }}
+  }});
+}});
 (function(){{
   const ta=document.getElementById('kw'), msg=document.getElementById('kw-msg'),
         out=document.getElementById('kw-out');
   const api=p=>fetch('api/'+p, {{credentials:'include'}});
-  function say(t,err){{ msg.textContent=t; msg.style.color=err?'#c33':'#393'; }}
+  function say(t,err){{ msg.textContent=t; msg.className='msg '+(err?'err':'ok'); }}
   const st=document.getElementById('st-out');
   async function loadStatus(){{
     st.textContent='読み込み中…';
     try{{ const r=await api('status'); const d=await r.json();
       st.textContent=d.error||d.text||'(出力なし)';
       // 録音失敗の警告行(!!!)があれば目立たせる
-      st.classList.toggle('warn', /!!!/.test(st.textContent)); }}
+      const warn=/!!!/.test(st.textContent);
+      st.classList.toggle('warn', warn);
+      document.getElementById('st-dot').classList.toggle('on', warn); }}
     catch(e){{ st.textContent='取得失敗: '+e; }}
   }}
   document.getElementById('st-reload').onclick=loadStatus;
+  window.fmrecReloadStatus=loadStatus;
   loadStatus();
   const pmsg=document.getElementById('pc-msg'), pout=document.getElementById('pc-out');
   document.getElementById('pc-run').onclick=async()=>{{
-    pmsg.textContent='生成中…'; pmsg.style.color='#393'; pout.textContent='';
+    pmsg.textContent='生成中…'; pmsg.className='msg ok'; pout.textContent='';
     try{{
       const r=await fetch('api/podcast',{{method:'POST',credentials:'include'}});
       const d=await r.json();
-      if(!r.ok||d.error){{ pmsg.textContent=d.error||('HTTP '+r.status); pmsg.style.color='#c33'; return; }}
+      if(!r.ok||d.error){{ pmsg.textContent=d.error||('HTTP '+r.status); pmsg.className='msg err'; return; }}
       pout.textContent=d.output||'(出力なし)';
       pmsg.textContent=d.ok?'生成しました(ページを再読み込みすると一覧が更新されます)':'生成でエラー';
-      pmsg.style.color=d.ok?'#393':'#c33';
-    }}catch(e){{ pmsg.textContent='失敗: '+e; pmsg.style.color='#c33'; }}
+      pmsg.className='msg '+(d.ok?'ok':'err');
+    }}catch(e){{ pmsg.textContent='失敗: '+e; pmsg.className='msg err'; }}
   }};
-  api('keywords').then(r=>r.json()).then(d=>{{
-    if(d.error){{ ta.value=''; ta.placeholder=d.error; ta.disabled=true;
-      document.querySelectorAll('.btns button').forEach(b=>b.disabled=true); return; }}
-    ta.value=d.text||'';
-  }}).catch(e=>say('読み込み失敗: '+e,true));
+  function loadKeywords(){{
+    return api('keywords').then(r=>r.json()).then(d=>{{
+      if(d.error){{ ta.value=''; ta.placeholder=d.error; ta.disabled=true;
+        document.querySelectorAll('.btns button').forEach(b=>b.disabled=true); return; }}
+      ta.value=d.text||'';
+    }}).catch(e=>say('読み込み失敗: '+e,true));
+  }}
+  window.fmrecReloadKeywords=loadKeywords;
+  loadKeywords();
   async function save(){{
     say('保存中…');
     const r=await fetch('api/keywords',{{method:'POST',credentials:'include',

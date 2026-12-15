@@ -9,6 +9,8 @@
 #   ./sdr_gaintest.sh <周波数MHz> [秒数] [出力先]
 #   ./sdr_gaintest.sh 82.5              # 既定10秒、$OUTPUT_DIR/gaintest へ
 #   ./sdr_gaintest.sh 84.7 15 /tmp/yfm  # 15秒ずつ /tmp/yfm へ
+#   SDR_DEVICE_INDEX=1 ./sdr_gaintest.sh 82.5   # Airspy が2台あるとき2台目で試す
+#                                         (番号は airspy-fmradion -t airspy -d list -R /dev/null)
 #
 # 試す組み合わせは GAIN_SETS で定義(fmrec.conf で上書き可)。
 # 「lgain,mgain,vgain[,追加オプション]」の形式。追加オプションには
@@ -92,6 +94,7 @@ while IFS= read -r gains <&3; do
     printf "[%d] lgain=%s mgain=%s vgain=%s %s ... " \
         "${n}" "${l}" "${m}" "${v}" "${opts[*]}"
     if timeout "${secs}" "${fmradion}" -t "${SDR_DEVICE_TYPE:-airspy}" -q \
+            ${SDR_DEVICE_INDEX:+-d "${SDR_DEVICE_INDEX}"} \
             -c "${dev_conf}" "${opts[@]}" -W "${wav}" \
             < /dev/null > /dev/null 2>&1; then
         :

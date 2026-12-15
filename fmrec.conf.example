@@ -68,6 +68,11 @@ LEAD_SECONDS="60"
 # 番組開始の何秒前から録音を始めるか(前番組の混入許容量)
 PRE_ROLL_SECONDS="5"
 
+# 同じ番組の途中に別番組が挟まる「箱番組」を、FM では間ごと1本に録る。
+# 挟まる区間がこの分数以内なら連結する(例: JAM THE PLANET 19:00-19:45 と
+# 20:00-20:50 の間の15分)。前半が30分以上ある番組だけが対象。0 で連結しない
+#MERGE_BRIDGE_MAX_MINUTES="20"
+
 # 連続番組を1台のチューナーで録るとき(引き継ぎ)の秒数。
 # 前番組は定刻の HANDOFF_LEAD_SECONDS 秒前に録音を終えてデバイスを明け渡し、
 # 次番組は定刻の HANDOFF_START_SECONDS 秒前から録音を始める。
@@ -97,6 +102,16 @@ SDR_FADEIN_SECONDS="0.3"
 # Airspy はまれにハングし「開けるがストリームが来ない」状態になる(実例あり)。
 # sdr_usbreset.py が必要。他の録音が Airspy を使っている間は行わない
 SDR_AUTO_USBRESET="yes"
+
+# Airspy を2台以上使うときのシリアル番号(空白区切り)。TUNER_TYPES の中の
+# airspy に前から順に対応する。airspy_info の「Serial Number: 0x...」の値。
+# USB の認識順は抜き差しで変わるので、2台以上なら必ず書く(1台なら不要)
+#SDR_SERIALS="0x1111111111111111 0x2222222222222222"
+
+# 受信が始まったかを確かめるまでの秒数。この秒数たっても Airspy から音声が
+# 出てこなければ(AIRSPY_ERROR_LIBUSB などで受信開始に失敗)中断し、その台を
+# USB リセットして残り時間で1回だけ録り直す
+#SDR_START_CHECK_SECONDS="20"
 
 # 録音が短すぎたら失敗扱いにする閾値(予定時間に対する割合)。正常終了したのに
 # 実測がこの割合未満なら「途中で音声が止まった」とみなし、録音失敗として扱う
@@ -200,3 +215,30 @@ PODCAST_AUTO_FEED="yes"
 # ./make_icons.py "$OUTPUT_DIR" で生成できます。
 # 独自画像を1枚だけ使いたい場合はここにファイル名か絶対URLを指定:
 #PODCAST_IMAGE="my_cover.png"
+# キーワード別フィードのアイコンに使う日本語フォント(省略時は Noto Sans CJK を自動検出)。
+# 生成には Pillow と日本語フォント(sudo apt install fonts-noto-cjk)が必要
+#PODCAST_ICON_FONT="/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"
+
+# --- ライブで聴く(index.html の「聴く」タブ) ---
+# 録音中の局は、録音の音を分けて HLS でも流す(録音には影響しない)。
+# 録音していない局は、空いているチューナーで受信して流す(録音が必ず優先)。
+# 録音中の局も HLS で流すか(yes/no)。no にすると「追いかけて聴く」が無くなる
+#LIVE_STREAM="yes"
+# HLS の置き場所。既定はメモリ上(/dev/shm)。HDD への細かい書き込みを避ける
+#LIVE_DIR="/dev/shm/fmrec-live"
+# 配信の音質(AAC)
+#LIVE_BITRATE="128k"
+# 録音中の番組を「最初から聴く」ために、録音の頭からの音を残すか(yes/no)。
+# メモリを1時間あたり約70MB使う。空きが1GB未満なら残さない
+#LIVE_KEEP="yes"
+# 「聴く」に使ってよいチューナー(空白区切り。省略時は全部)。例: radioSHARK だけ
+#LIVE_TUNERS="1"
+# 1回に聴ける最長時間(分)。0 で上限なし(録音の前と、誰も聴いていない
+# ときには止まる)。あわせて、次の予約の何秒前に止めるか
+#LIVE_MAX_MINUTES="120"
+#LIVE_MARGIN_SECONDS="60"
+# 誰も聴いていない(ページを閉じた等)状態がこの分数続いたら止める。0 で止めない
+#LIVE_IDLE_MINUTES="3"
+# 録音には使わず「聴く」専用にするチューナー。例: Airspy 2台で録音し、
+# radioSHARK(tuner2)は聴く専用: TUNER_TYPES="airspy airspy shark" なら
+#LISTEN_ONLY_TUNERS="2"

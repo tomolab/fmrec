@@ -21,6 +21,10 @@ if [ ! -f "${CONF}" ]; then
 fi
 # shellcheck source=/dev/null
 source "${CONF}"
+# ライブで聴く(HLS)の共通処理
+# shellcheck source=live_lib.sh
+[ -f "${SCRIPT_DIR}/live_lib.sh" ] && source "${SCRIPT_DIR}/live_lib.sh"
+live_only="${FMREC_LIVE_ONLY:-}"
 
 # cron/systemd経由のatジョブは最小PATHで動くため、必要なパスを明示する
 # (自前ビルドのffmpeg等が /usr/bin 以外にある環境への対応)
@@ -170,6 +174,10 @@ echo "Freq.: ${freq} / minutes: ${minutes}"
 echo "title: ${title_strings} / artist: ${artist}"
 echo "file : ${fullfilename}.m4a"
 
+# 「聴く」でこのチューナーが使われていたら止める(録音が必ず優先)
+if [ -z "${live_only}" ] && command -v live_preempt > /dev/null 2>&1; then
+    live_preempt "${tuner}"
+fi
 sleep 2s
 radio -c "${shark_no}" -qf "${freq}"
 
@@ -211,7 +219,7 @@ if [ -n "${start_ts}" ]; then
         endtime=$(( endtime - handoff_lead ))
         echo "次番組への引き継ぎ: 定刻の${handoff_lead}秒前に録音を終了します"
     fi
-else
+elif [ -z "${live_only}" ]; then
     sleep 45s
 fi
 
@@ -249,21 +257,63 @@ else
     pipe_buf() { cat; }
 fi
 
+# 手動停止の印(stop_recording.sh が置く)。前回の残りは消しておく
+manual_mark="${OUTPUT_DIR}/.manual_stop_tuner${tuner}"
+rm -f "${manual_mark}"
+# パイプラインの受け先。通常は録音ファイル、ライブ専用なら HLS だけ
+rec_sink() {
+    if [ -n "${live_only}" ]; then
+        live_hls "${tuner}"
+        return
+    fi
+    ffmpeg -loglevel warning \
+        -f s16le -ar 48000 -ac 2 -i - \
+        -metadata "artist=${meta_artist}" \
+        -metadata "title=${title_strings}" \
+        -metadata "album=${meta_station}" \
+        ${FMREC_DESC:+-metadata "comment=${FMREC_DESC}"} \
+        -acodec aac -ab 256k -vn \
+        -movflags frag_keyframe+empty_moov+default_base_moof \
+        -frag_duration 10000000 \
+        "${fullfilename}.recording.m4a"
+}
+live_split() {
+    if [ -z "${live_only}" ] && command -v live_tee > /dev/null 2>&1; then
+        live_tee "${tuner}"
+    else
+        cat
+    fi
+}
+if command -v live_begin > /dev/null 2>&1; then
+    if [ -n "${live_only}" ]; then
+        live_begin "${tuner}" listen "${meta_station}" "${freq}" "${meta_title}" \
+            $(( $(date +%s) + endtime )) || true
+        echo "$(date '+%F %T') ライブ開始 [tuner${tuner}] ${meta_station} ${freq}MHz(${endtime}秒まで)" >> "${logfile}"
+    elif [ "${LIVE_STREAM:-yes}" != "no" ]; then
+        live_begin "${tuner}" rec "${meta_station}" "${freq}" "${meta_title}" \
+            $(( $(date +%s) + endtime )) || true
+    fi
+fi
 arecord --buffer-size 50000 -D "${alsa_dev}" \
     -d "${endtime}" -f dat -t raw 2>> "${logfile}" \
 | pipe_buf \
-| ffmpeg -loglevel warning \
-    -f s16le -ar 48000 -ac 2 -i - \
-    -metadata "artist=${meta_artist}" \
-    -metadata "title=${title_strings}" \
-    -metadata "album=${meta_station}" \
-        ${FMREC_DESC:+-metadata "comment=${FMREC_DESC}"} \
-    -acodec aac -ab 256k -vn \
-    -movflags frag_keyframe+empty_moov+default_base_moof \
-    -frag_duration 10000000 \
-    "${fullfilename}.recording.m4a"
+| live_split \
+| rec_sink
 
 rc=$?
+command -v live_end > /dev/null 2>&1 && live_end "${tuner}"
+if [ -n "${live_only}" ]; then
+    rm -f "${manual_mark}"
+    echo "$(date '+%F %T') ライブ終了 [tuner${tuner}] ${meta_station}" >> "${logfile}"
+    exit 0
+fi
+# stop_recording.sh で止めたか。パイプラインの rc は末尾の ffmpeg のもので、
+# 予定どおりの終了と手動停止の区別に使えないため、印のファイルで判定する
+manual=0
+if [ -f "${manual_mark}" ]; then
+    manual=1
+    rm -f "${manual_mark}"
+fi
 # rc != 0 でもファイルに中身があれば「途中終了」として仕上げる
 # (stop_recording.sh による手動停止や停電直前までの救済)
 # 失敗判定はサイズだけでなく実測の長さでも行う(arecord が開けず
@@ -272,11 +322,11 @@ rec_dur=$(ffprobe -v error -show_entries format=duration \
           -of default=noprint_wrappers=1:nokey=1 \
           "${fullfilename}.recording.m4a" 2>/dev/null | cut -d. -f1)
 case "${rec_dur}" in ''|*[!0-9]*) rec_dur=0 ;; esac   # N/A や空なら 0 扱い
-# 正常終了(rc=0)なのに実測が予定時間の SHORT_FAIL_RATIO(既定0.5)未満なら、
-# 途中で音声が止まった(デバイス異常)とみなして失敗扱い。手動停止(rc!=0)は
-# 対象外。短いファイルは削除せず OUTPUT_DIR/failed/ に退避する
+# 手動停止でないのに実測が予定時間の SHORT_FAIL_RATIO(既定0.5)未満なら、
+# 途中で音声が止まった(デバイス異常)とみなして失敗扱い。
+# 短いファイルは削除せず OUTPUT_DIR/failed/ に退避する
 short_fail=0
-if [ "${rec_dur:-0}" -ge 5 ] && [ ${rc} -eq 0 ]; then
+if [ "${rec_dur:-0}" -ge 5 ] && [ ${manual} -eq 0 ]; then
     min_dur=$(awk -v e="${endtime}" -v r="${SHORT_FAIL_RATIO:-0.5}" 'BEGIN{printf "%d", e*r}')
     [ "${rec_dur}" -lt "${min_dur}" ] && short_fail=1
 fi
@@ -294,8 +344,10 @@ if [ ! -s "${fullfilename}.recording.m4a" ] || [ "${rec_dur:-0}" -lt 5 ] \
     fi
     exit 1
 fi
-if [ ${rc} -ne 0 ]; then
-    echo "$(date '+%F %T') 録音が途中終了(手動停止?) [tuner${tuner}] rc=${rc}: ${title_strings}" >> "${logfile}"
+if [ ${manual} -eq 1 ]; then
+    echo "$(date '+%F %T') 録音を手動停止(${rec_dur}秒) [tuner${tuner}]: ${title_strings}" >> "${logfile}"
+elif [ ${rc} -ne 0 ]; then
+    echo "$(date '+%F %T') 録音が途中終了 [tuner${tuner}] rc=${rc}: ${title_strings}" >> "${logfile}"
 fi
 
 # 録音完了後、通常のMP4構造にリマックス(再エンコード無し・数秒で完了)

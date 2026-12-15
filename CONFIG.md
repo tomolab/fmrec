@@ -34,12 +34,15 @@
 |---|---|---|
 | `LEAD_SECONDS` | `60` | 番組開始の何秒前に録音ジョブを起動するか |
 | `PRE_ROLL_SECONDS` | `5` | 番組開始の何秒前から実際に録音を始めるか(前番組の混入許容) |
+| `MERGE_BRIDGE_MAX_MINUTES` | `20` | FM 録音で、同じ番組の間に別番組が挟まる「箱番組」を間ごと1本に録る、挟まる区間の上限(分)。前半が30分以上の番組だけが対象 |
 | `HANDOFF_LEAD_SECONDS` | `5` | 同一局の連続番組を**1台で引き継ぐ場合**に、前番組が定刻の何秒前に録音を終えるか(空きチューナーがあれば引き継ぎ自体が起きない) |
 | `HANDOFF_START_SECONDS` | `0` | 同上で、次番組が定刻の何秒前から録音を始めるか(頭欠け対策。差が解放・初期化の猶予) |
 | `CROSS_HANDOFF_LEAD_SECONDS` / `CROSS_HANDOFF_START_SECONDS` | (上と同じ) | **別局**への引き継ぎ用。周波数の切り替えが挟まるため大きめにできる |
 | `SDR_HANDOFF_LEAD_SECONDS` / `SDR_HANDOFF_START_SECONDS` | (共通値) | SDR用の個別値。Airspyは終了処理に時間がかかるため大きめ(例 15/6)にできる |
 | `SDR_KILL_GRACE_SECONDS` | `3` | 録音終了時、TERMで終わらないfmradionを強制終了するまでの猶予秒(ハング対策) |
 | `SDR_FADEIN_SECONDS` | `0.3` | 録音冒頭のフェードイン秒数(起動直後のクリップノイズ対策。0で無効) |
+| `SDR_SERIALS` | (空) | Airspy を2台以上使うときのシリアル番号(空白区切り、TUNER_TYPES の airspy に前から順に対応)。1台なら不要 |
+| `SDR_START_CHECK_SECONDS` | `20` | 受信開始からこの秒数たっても Airspy から音声が出なければ中断し、USB リセットして残り時間で1回だけ録り直す |
 | `SDR_AUTO_USBRESET` | `yes` | 録音失敗時にAirspyをUSBリセットして自動復旧を試みる(ハング対策。sdr_usbreset.py使用) |
 | `SHORT_FAIL_RATIO` | `0.5` | 正常終了なのに実測が予定時間のこの割合未満なら録音失敗扱い(途中でストリームが止まった検出)。ファイルは `failed/` に退避。手動停止は対象外。FM/SDR共通 |
 | `RADIKO_DELAY_SECONDS` | `20` | radikoライブ録音の遅延補償。配信遅延分だけ録音窓を後ろへずらす(radikoのみ) |
@@ -90,7 +93,22 @@
 | `PODCAST_SPLIT_BY_STATION` | `no` | 局ごとの個別フィード(feed_<局名>.xml)も生成するか |
 | `PODCAST_DEDUP` | `yes` | FMとradikoの二重録音を統合フィードで1本にまとめるか |
 | `PODCAST_KEYWORD_FEEDS` | `yes` | キーワード別フィード(feed_k_*.xml)を keywords.txt の全行について作るか。行に `nofeed` を書くとその行だけ作らない |
+| `PODCAST_ICON_FONT` | (自動検出) | キーワード別フィードのアイコンを描く日本語フォント(.ttf/.otf/.ttc)。省略時は Noto Sans CJK などを探す |
 | `PODCAST_AUTO_FEED` | `yes` | 録音完了時にフィードを自動更新するか |
+
+### ライブで聴く(任意。index.html の「聴く」タブ)
+
+| キー | 既定 | 説明 |
+|---|---|---|
+| `LIVE_STREAM` | `yes` | 録音中の局を HLS でも流すか(追いかけて聴く)。録音には影響しない |
+| `LIVE_DIR` | `/dev/shm/fmrec-live` | HLS の置き場所(メモリ上) |
+| `LIVE_BITRATE` | `128k` | 配信の AAC ビットレート |
+| `LIVE_KEEP` | `yes` | 録音中の番組を「最初から聴く」ために、録音の頭からの音を `LIVE_DIR` に残すか。1時間で約70MB。空きが1GB未満なら残さない。録音が終わり、最後に聴いてから30分ほどで消える |
+| `LIVE_TUNERS` | (全部) | 空いているチューナーで聴くときに使ってよいチューナー番号(空白区切り) |
+| `LIVE_MAX_MINUTES` | `120` | 1回に聴ける最長時間(分)。`0` で上限なし(録音の前と、誰も聴いていないときには止まる) |
+| `LIVE_MARGIN_SECONDS` | `60` | 次の予約の何秒前に止めるか |
+| `LIVE_IDLE_MINUTES` | `3` | 誰も聴いていない状態がこの分数続いたら止める(0 で止めない) |
+| `LISTEN_ONLY_TUNERS` | (なし) | 録音に使わず「聴く」専用にするチューナー番号。stations.conf の `tuner=N` で明示した局だけは録る |
 
 **PODCAST_BASE_URL は最重要**。ここが誤っているとスマホで再生できません。
 

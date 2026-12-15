@@ -13,6 +13,7 @@ radikoの番組表を取得し keywords.txt にマッチする番組を at で�
   (追加・自動キャンセル・放送済みエントリの掃除)。
 """
 
+import json
 import os
 import re
 import subprocess
@@ -30,6 +31,12 @@ STATIONS_PATH = Path(
 )
 # 予約台帳(TSV): prog_id, tuner("R"=radiko), ジョブ開始, 終了, atジョブ番号, 番組名
 SCHEDULE_LOG = BASE_DIR / "registered.log"
+# 番組表から個別に指定した予約(index.html の「録音」「取消」ボタンが書く)。
+#   ADD  <局ID>_<開始時刻>  … キーワードに関係なくこの回を録る
+#   SKIP <局ID>_<開始時刻>  … キーワードに当たってもこの回は録らない
+MANUAL_FILE = BASE_DIR / "manual.txt"
+# index.html の番組表が読む、取得済み番組表の写し
+GUIDE_CACHE = BASE_DIR / "guide_cache.json"
 TIME_FMT = "%Y%m%d%H%M%S"
 UA = {"User-Agent": "Mozilla/5.0"}
 MODES = ("fm", "both", "radiko")
@@ -210,6 +217,76 @@ def load_keywords(path):
     return keywords, global_nots
 
 
+def load_manual(path=None):
+    """manual.txt を読み (add, skip) の prog_id 集合を返す"""
+    path = path or MANUAL_FILE
+    add, skip = set(), set()
+    if not Path(path).exists():
+        return add, skip
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        t = line.split("#", 1)[0].split()
+        if len(t) >= 2:
+            if t[0].upper() == "ADD":
+                add.add(t[1])
+            elif t[0].upper() == "SKIP":
+                skip.add(t[1])
+    return add, skip
+
+
+def prune_manual(older_than_date, path=None):
+    """放送日が older_than_date(YYYYMMDD)より前の行を manual.txt から消す"""
+    path = Path(path or MANUAL_FILE)
+    if not path.exists():
+        return
+    keep = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        t = line.split("#", 1)[0].split()
+        if len(t) >= 2 and "_" in t[1]:
+            if t[1].split("_")[-1][:8] < older_than_date:
+                continue
+        keep.append(line)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text("\n".join(keep) + ("\n" if keep else ""), encoding="utf-8")
+    tmp.replace(path)
+
+
+def clean_html(text, limit=4000):
+    """radiko の番組説明(HTML混じり)を、表示用のプレーンテキストにする"""
+    import html as _html
+    t = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</li>", "\n", text or "")
+    t = re.sub(r"<[^>]+>", "", t)
+    t = _html.unescape(t).replace("\r", "")
+    lines = [ln.strip() for ln in t.split("\n")]
+    out, blank = [], False
+    for ln in lines:
+        if not ln:
+            if out and not blank:
+                out.append("")
+            blank = True
+            continue
+        out.append(ln)
+        blank = False
+    return "\n".join(out).strip()[:limit]
+
+
+def suggest_keyword(title):
+    """番組名から「毎週録音」用のキーワード候補を作る。
+    回数・サブタイトル的な部分を落とし、部分一致で毎回当たる形にする。
+    keywords.txt は空白で区切って読むため、全角空白を含む名前は
+    いちばん長いかたまりだけを使う(全角空白は半角に置き換わって
+    一致しなくなるため)"""
+    s = program_stem(title) or title
+    s = re.sub(r"\s*[（(]\s*[0-9０-９]+\s*[)）]\s*$", "", s)
+    s = re.sub(r"\s*(#|＃|第|vol\.?|Vol\.?)\s*[0-9０-９]+\s*回?\s*$", "", s)
+    s = s.strip()
+    if "\u3000" in s:
+        s = max(re.split(r"\s+", s), key=len)
+    parts = [p for p in s.split() if not p.startswith(("-", "@", "!"))
+             and p.lower() not in ("once", "feed", "nofeed")
+             and not p.lower().startswith("time=")]
+    return " ".join(parts) or title.strip()
+
+
 def load_schedule():
     entries = []
     if not SCHEDULE_LOG.exists():
@@ -286,8 +363,46 @@ def fetch_guide(area, date_str, retries=3, wait=5):
     raise last_err
 
 
+def match_reason(kw_entry, title, pfm, desc):
+    """どのキーワードの、どの欄に当たったか(予約された理由の表示用)。
+    戻り値: {"kw": キーワード行の要約, "where": 番組名/出演者/番組説明,
+             "snip": 番組説明に当たったときの前後の文}"""
+    kw, kw_stations, kw_nots, kw_once, kw_times = kw_entry
+    label = kw
+    if kw_stations:
+        label += " @" + ",".join(sorted(kw_stations))
+    label += "".join(f" -{n}" for n in kw_nots)
+    if kw_once:
+        label += " once"
+    if kw_times:
+        label += " time=" + ",".join(
+            f"{s // 60:02d}:{s % 60:02d}-{e // 60:02d}:{e % 60:02d}"
+            for s, e in kw_times)
+    if kw in title:
+        return {"kw": label, "where": "番組名"}
+    if kw in pfm:
+        return {"kw": label, "where": "出演者"}
+    flat = re.sub(r"<[^>]+>", " ", desc)
+    flat = re.sub(r"\s+", " ", flat)
+    where = "番組説明"
+    i = flat.find(kw)
+    if i < 0:
+        # 表示される文には無く、HTML のタグの中(リンク先や画像の説明など)に
+        # だけある。番組表の詳細には出ないので、生の文字列のまま見せる
+        flat = re.sub(r"\s+", " ", desc)
+        i = flat.find(kw)
+        where = "番組説明(画面に出ないHTMLタグの中)"
+    snip = ""
+    if i >= 0:
+        a, b = max(0, i - 25), min(len(flat), i + len(kw) + 25)
+        snip = (("…" if a > 0 else "") + flat[a:b].strip()
+                + ("…" if b < len(flat) else ""))
+    return {"kw": label, "where": where, "snip": snip}
+
+
 def collect_matches(root, stations, keywords, global_nots=(), now=None,
-                    registered=None, output_dir=None):
+                    registered=None, output_dir=None,
+                    manual_add=(), manual_skip=()):
     matches = []
     seen_once = set()   # once指定: この番組表(1放送日)内で採用済みの(局, タイトル)
     for station in root.iter("station"):
@@ -306,8 +421,14 @@ def collect_matches(root, stations, keywords, global_nots=(), now=None,
             # 局によって本文を desc でなく info に書く(TBS等)ため
             desc_show = "\n".join(x for x in (desc.strip(), info.strip())
                                   if x)
+            # 番組表から個別に指定された回(manual.txt)。SKIP はキーワードに
+            # 当たっても録らない。ADD はキーワードに関係なく、最優先で録る
+            pid_here = f"{sid}_{prog.get('ft')}"
+            if pid_here in manual_skip:
+                continue
+            forced = pid_here in manual_add
             # グローバルNOT: どのキーワードにも先立って除外
-            if any(ng in text for ng in global_nots):
+            if not forced and any(ng in text for ng in global_nots):
                 continue
             # キーワード判定: @局指定があれば、この局(ID or 局名)が
             # 指定に含まれるキーワードだけを適用。
@@ -317,11 +438,14 @@ def collect_matches(root, stations, keywords, global_nots=(), now=None,
             hit = False
             priority = 0
             hit_once = False
+            reason = {"where": "番組表で個別に指定"} if forced else None
             ft_raw = prog.get("ft") or ""
             start_min = (int(ft_raw[8:10]) * 60 + int(ft_raw[10:12])
                          if len(ft_raw) >= 12 else None)
+            if forced:
+                hit, priority = True, -1
             for idx, (kw, kw_stations, kw_nots, kw_once,
-                      kw_times) in enumerate(keywords):
+                      kw_times) in enumerate(keywords if not forced else ()):
                 if kw_stations is not None \
                         and sid not in kw_stations \
                         and station_name not in kw_stations:
@@ -340,6 +464,7 @@ def collect_matches(root, stations, keywords, global_nots=(), now=None,
                 hit = True
                 priority = idx
                 hit_once = kw_once
+                reason = match_reason(keywords[idx], title, pfm, desc)
                 break
             if not hit:
                 continue
@@ -383,6 +508,7 @@ def collect_matches(root, stations, keywords, global_nots=(), now=None,
                 "start": datetime.strptime(ft, TIME_FMT),
                 "end": datetime.strptime(to, TIME_FMT),
                 "priority": priority,
+                "reason": reason,
                 # タイムフリー配信不可フラグ(権利上の理由で配信されない番組)。
                 # ts_in_ng=エリア内、ts_out_ng=エリア外(プレミアム)。値は
                 # 0=配信可、それ以外(1, 2 …)=不可(基礎英語は 2 だった)。
@@ -435,7 +561,7 @@ def same_program(a, b):
     return bool(re.match(r'^[\s　（(【\[〜～\-–—]', rest))
 
 
-def merge_consecutive(matches, gap_tolerance=120, bridge_max=600,
+def merge_consecutive(matches, gap_tolerance=120, bridge_max=1200,
                       bridge_min_cur=1800):
     """同じ局で、番組名の幹が一致し時間的に連続する番組を1本にまとめる。
     さらに、同じ幹の番組の間に短い別コーナーが挟まる「箱番組」に対応する:
@@ -610,6 +736,40 @@ def shell_quote_env(value, limit=1500):
     return "'" + clean.replace("'", "'\\''") + "'"
 
 
+# この実行で at に入れたジョブ番号。値は「すぐ始まるはずのもの」か
+SUBMITTED = {}
+
+
+def kick_at(tries=5, wait=2):
+    """入れた予約を at が見落としていないか確かめ、見落としていれば促す。
+
+    at は予約が増えると常駐の atd に合図を送るが、前の予約を起動している
+    最中に次の合図が届くと見落とすことがある(実例: 放送中の番組を「録音」で
+    予約し、radiko の直後に入れた FM だけが2分以上始まらなかった)。放って
+    おくと、次の予約が動くか、しばらくたつまで始まらない。空の予約を1つ
+    入れると合図がもう一度送られ、残っていたものも始まる"""
+    if not SUBMITTED:
+        return
+    now_jobs = {j for j, soon in SUBMITTED.items() if soon}
+    waiting = set()
+    for i in range(tries):
+        time.sleep(wait)
+        # atq の行: 番号 曜日 月 日 時刻 年 キュー ユーザー(実行中は「=」)
+        out = subprocess.run(["atq"], capture_output=True).stdout.decode(
+            errors="replace")
+        rows = [ln.split() for ln in out.splitlines()]
+        waiting = {r[0] for r in rows if len(r) >= 7 and r[6] != "="} & now_jobs
+        if i > 0 and not waiting:
+            return
+        # 1回目は必ず促す(時刻を指定した予約の合図が見落とされた場合のため)
+        subprocess.run(["at", "now"], input=b"true\n", capture_output=True)
+        if not now_jobs:
+            return
+    if waiting:
+        print(f"警告: 始まっていない予約があります(at ジョブ {' '.join(sorted(waiting))})。"
+              "./tuner_status.py で確かめてください", file=sys.stderr)
+
+
 def submit_at(at_args, cmd, desc="", img="", env=None):
     """atにジョブを投入し、ジョブ番号(str)を返す。失敗時None。
     desc(番組説明)があれば FMREC_DESC、img(番組画像URL)があれば FMREC_IMG を
@@ -639,7 +799,10 @@ def submit_at(at_args, cmd, desc="", img="", env=None):
               file=sys.stderr)
         return None
     jm = re.search(r"job\s+(\d+)", proc.stderr.decode(errors="replace"))
-    return jm.group(1) if jm else None
+    if not jm:
+        return None
+    SUBMITTED[jm.group(1)] = list(at_args) == ["at", "now"]
+    return jm.group(1)
 
 
 def do_reset(force=False):
@@ -792,6 +955,14 @@ def main():
             print(f"警告: TUNER_PRIORITY の値が不正のため無視: {tok}",
                   file=sys.stderr)
     tuner_order += [t for t in range(n_tuners) if t not in tuner_order]
+    # 聴く専用のチューナー(録音には使わない)。例: LISTEN_ONLY_TUNERS="2"
+    # → radioSHARK を「聴く」専用にして、録音は Airspy だけで行う。
+    # stations.conf の tuner=N で明示した局だけは、そのチューナーで録る
+    listen_only = set()
+    for tok in conf.get("LISTEN_ONLY_TUNERS", "").split():
+        if tok.isdigit() and int(tok) < n_tuners:
+            listen_only.add(int(tok))
+    tuner_order = [t for t in tuner_order if t not in listen_only]
     record_onair = conf.get("RECORD_ONAIR", "yes").lower() != "no"
     # 録音ファイルの保存先(タイムフリー取得スキップ判定で既存録音を探す)
     output_dir = conf.get("OUTPUT_DIR", "")
@@ -855,6 +1026,8 @@ def main():
     gap = timedelta(seconds=60)
 
     # --- 番組表の取得とマッチ収集(今日+明日) ---
+    manual_add, manual_skip = load_manual()
+    guide_progs = []   # index.html の番組表用
     matches = []
     fetched_dates = set()
     registered_ids = {e["prog_id"] for e in entries}
@@ -872,10 +1045,61 @@ def main():
             print(f"番組表取得失敗 ({date_str}): {e}")
             continue
         fetched_dates.add(date_str)
-        matches.extend(collect_matches(root, stations, keywords,
-                                       global_nots, now=now,
-                                       registered=registered_ids,
-                                       output_dir=output_dir))
+        day_matches = collect_matches(root, stations, keywords,
+                                      global_nots, now=now,
+                                      registered=registered_ids,
+                                      output_dir=output_dir,
+                                      manual_add=manual_add,
+                                      manual_skip=manual_skip)
+        matches.extend(day_matches)
+        # 番組表に「なぜ予約されたか」を出すため、番組ごとの理由を控える
+        why_map = {m["prog_id"]: m.get("reason") for m in day_matches}
+        for station in root.iter("station"):
+            sid = station.get("id")
+            if sid not in stations:
+                continue
+            for prog in station.iter("prog"):
+                title = (prog.findtext("title", "") or "").strip()
+                ft, to = prog.get("ft") or "", prog.get("to") or ""
+                if not ft or not to:
+                    continue
+                guide_progs.append({
+                    "pid": f"{sid}_{ft}", "sid": sid, "day": date_str,
+                    "title": title,
+                    "pfm": (prog.findtext("pfm", "") or "").strip(),
+                    "start": ft, "end": to,
+                    "ts_ng": any(
+                        (prog.findtext(k, "") or "").strip() not in ("", "0")
+                        for k in ("ts_in_ng", "ts_out_ng")),
+                    "kw": suggest_keyword(title),
+                    # キーワードに当たった理由(当たっていなければ無し)
+                    "why": why_map.get(f"{sid}_{ft}"),
+                    # 詳細(番組表でタップしたときに表示)
+                    "desc": clean_html("\n".join(
+                        x for x in ((prog.findtext("desc", "") or ""),
+                                    (prog.findtext("info", "") or ""))
+                        if x.strip())),
+                    "url": (prog.findtext("url", "") or "").strip(),
+                    "img": (prog.findtext("img", "") or "").strip(),
+                })
+    # index.html の番組表用に、取得した番組表を保存(壊れても予約には影響しない)
+    try:
+        uniq_g = {}
+        for g in guide_progs:
+            uniq_g.setdefault(g["pid"], g)
+        cache = {
+            "generated": now.strftime(TIME_FMT),
+            "stations": [{"sid": sid, "name": stations[sid][1]}
+                         for sid in stations],
+            "programs": sorted(uniq_g.values(),
+                               key=lambda g: (g["sid"], g["start"])),
+        }
+        tmp = GUIDE_CACHE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(cache, ensure_ascii=False),
+                       encoding="utf-8")
+        tmp.replace(GUIDE_CACHE)
+    except Exception as e:
+        print(f"注意: 番組表キャッシュの保存に失敗: {e}", file=sys.stderr)
     # 番組IDで重複排除(同一番組を二重に処理しない)
     uniq = {}
     for m in matches:
@@ -887,6 +1111,8 @@ def main():
     # 番組表の取得窓(今日以降)にある番組の記録は、放送・取得済みでも残す。
     # 消してしまうと同じ番組のradikoタイムフリー取得が毎回再予約されるため。
     window_min = min(fetched_dates) if fetched_dates else "00000000"
+    if fetched_dates:
+        prune_manual(window_min)
     entries = [
         e for e in entries
         if e["end"] > now
@@ -894,6 +1120,10 @@ def main():
     ]
 
     # --- 同期(2): もうマッチしない未来の予約をキャンセル ---
+    # 判定は「その番組が今回取得した番組表に載っているか」でも行う。
+    # 深夜0〜5時の番組は前日の番組表に載る(ID の日付は翌日)ので、日付だけで
+    # 判定すると、取得窓の最終日の深夜番組がいつまでも取り消されなかった
+    guide_pids = {g["pid"] for g in guide_progs}
     kept = []
     for e in entries:
         base_id = e["prog_id"].split("#")[0]
@@ -901,7 +1131,7 @@ def main():
         cancellable = (
             e["at_job"]
             and e["start"] > now
-            and e_date in fetched_dates
+            and (e_date in fetched_dates or base_id in guide_pids)
             and base_id not in matched_ids
         )
         if cancellable:
@@ -933,8 +1163,15 @@ def main():
         })
         registered.add(prog_id)
 
-    # radikoは番組表どおり分割のまま、FMは連続番組を1本にまとめる
-    fm_matches = merge_consecutive(matches)
+    # radikoは番組表どおり分割のまま、FMは連続番組を1本にまとめる。
+    # 同じ番組の間に別番組が挟まる「箱番組」は、挟まる区間が
+    # MERGE_BRIDGE_MAX_MINUTES(既定20分)以内なら間ごと1本に録る
+    # (例: JAM THE PLANET 19:00-19:45 / 20:00-20:50 の間の15分)
+    try:
+        bridge_max = int(float(conf.get("MERGE_BRIDGE_MAX_MINUTES", "20")) * 60)
+    except ValueError:
+        bridge_max = 1200
+    fm_matches = merge_consecutive(matches, bridge_max=bridge_max)
 
     def _schedule_radiko_fallback(part, station_name, reason):
         """FMチューナー満杯時に、指定番組をradikoで代替録音する。
@@ -1235,7 +1472,8 @@ def main():
             else:
                 candidates = [t for t in tuner_order
                               if t not in pinned_tuners]
-            if prefer_tuner is not None and prefer_tuner < n_tuners:
+            if (prefer_tuner is not None and prefer_tuner < n_tuners
+                    and prefer_tuner not in listen_only):
                 # 優先チューナーを先頭に(専用温存されていても自局は使える)
                 candidates = ([prefer_tuner]
                               + [t for t in candidates if t != prefer_tuner])
@@ -1361,4 +1599,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    finally:
+        kick_at()

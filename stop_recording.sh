@@ -56,9 +56,18 @@ tuner_pids() {
         dev="$(alsa_of "$i")"
         [ -n "${dev}" ] && pgrep -f "^arecord .*${dev}" || true
     else
-        # SDR: プロセス名の完全一致で airspy-fmradion を探す。
-        # 複数SDRの区別は現状不可(1台運用を想定)
-        pgrep -x "airspy-fmradion" || true
+        # SDR: sdr_radio.sh は argv[0] を「airspy-fmradion@tuner番号」にして
+        # 起動するので、まずそれで自分の台のプロセスを探す。見つからず、かつ
+        # SDR が1台だけの構成なら、従来どおりプロセス名で探す
+        local p n_sdr=0 k
+        p=$(pgrep -f "^airspy-fmradion@tuner${i}( |\$)" || true)
+        if [ -z "${p}" ]; then
+            for (( k = 0; k < ${#tuner_types[@]}; k++ )); do
+                [ "$(tuner_type "$k")" != "shark" ] && n_sdr=$(( n_sdr + 1 ))
+            done
+            [ ${n_sdr} -le 1 ] && p=$(pgrep -x "airspy-fmradion" || true)
+        fi
+        echo "${p}"
     fi
 }
 tuner_label() {
@@ -139,6 +148,10 @@ stop_tuner() {
     # airspy-fmradion は TERM で終了しないことがある(USBストリーム停止待ちで
     # 固まる)ため、5秒待って生きていれば KILL する。KILL でも ffmpeg は
     # 入力EOFでファイルを閉じるので、そこまでの録音は残る
+    # 録音スクリプトに「手動停止」を伝える印。これが無いと、短く終わった録音を
+    # 「受信機のハングで途中で止まった」と区別できず、録音失敗(failed/ へ退避、
+    # Airspy の USB リセット)として扱われてしまう
+    [ -n "${OUTPUT_DIR:-}" ] && touch "${OUTPUT_DIR}/.manual_stop_tuner${i}" 2>/dev/null
     # shellcheck disable=SC2086
     kill ${pids} 2>/dev/null
     local waited=0 alive

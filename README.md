@@ -32,8 +32,8 @@ Linux(Ubuntu / Raspberry Pi)向け。個人利用を目的とした自作ツー�
 - **Podcast配信** — RSSフィードを自動生成し、Range対応の軽量サーバーで配信。
   番組ごと・キーワード(出演者名など)ごとのフィードを自動作成、FM/radikoの重複を排除、放送日時の新しい順に整列。
   Tailscale Funnel + Basic認証で、音声を外部サーバーに置かずに外出先から聴ける
-- **ブラウザから操作** — 配信ページ(index.html)でキーワード編集・予約一覧の確認・
-  フィード再生成ができる
+- **ブラウザから操作** — 配信ページ(index.html)の番組表から1回だけ・毎週の録音予約や
+  取り消し、キーワード編集・予約一覧の確認・フィード再生成ができる
 
 ---
 
@@ -126,6 +126,7 @@ nano keywords.txt      # 録りたい番組名
 | `install_sdr.sh` | Airspy(SDR)のツールチェーン構築 |
 | `schedule_programs.py` | 番組表検索と録音予約(中核) |
 | `shark_radio.sh` | FM電波録音(radioSHARK2) |
+| `live_lib.sh` | 「ライブで聴く」の共通処理(sdr_radio.sh / shark_radio.sh から読み込む) |
 | `radiko_live.sh` | radikoライブ録音 |
 | `radiko_timefree.sh` | radikoタイムフリー取得(rec_radiko_ts を呼ぶ) |
 | `stop_recording.sh` | 録音の停止(FM/radiko) |
@@ -138,6 +139,7 @@ nano keywords.txt      # 録りたい番組名
 | `sdr_gaintest.sh` | SDRのゲイン設定を順に試して聴き比べる |
 | `sdr_usbreset.py` | Airspy を USB リセット(ハング時の自動復旧に使用) |
 | `make_icons.py` | Podcastアイコン(ラジオ画像)の生成 |
+| `keyword_icon.py` | キーワード別フィードのアイコン生成(make_podcast.py から使用) |
 | `fetch_logos.py` | radikoから局ロゴを取得(局別フィードのアイコン用) |
 
 ### 設定ファイル

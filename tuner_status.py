@@ -9,6 +9,7 @@ tuner_status.py : チューナーの使用状況を1画面で表示する。
 使い方: ./tuner_status.py
 """
 
+import json
 import os
 import re
 import subprocess
@@ -167,6 +168,46 @@ def main():
 
     entries = load_entries()
 
+    # 予約の理由(どのキーワードの、どの欄に当たったか)。schedule_programs.py が
+    # guide_cache.json に書いたものを使う。無ければ表示しない
+    why = {}
+    try:
+        cache = json.loads((BASE_DIR / "guide_cache.json").read_text(
+            encoding="utf-8"))
+        for g in cache.get("programs", []):
+            if "why" in g:
+                why[g["pid"]] = g["why"]
+    except Exception:
+        pass
+
+    def why_line(e):
+        pid = e["prog_id"].split("#")[0]
+        if pid not in why:
+            return ""
+        w = why[pid]
+        if not w:
+            if e["start"] <= datetime.now():
+                return "\n          └ いまはどのキーワードにも当たっていません"
+            return ("\n          └ いまはどのキーワードにも当たっていません"
+                    "(以前の予約。次の予約の更新で取り消されます)")
+        if not w.get("kw"):
+            return f"\n          └ {w.get('where', '')}"
+        s = f"\n          └ キーワード「{w['kw']}」が{w.get('where', '')}に一致"
+        if w.get("snip"):
+            s += f": {w['snip']}"
+        return s
+
+    # 「聴く」(空いているチューナーでのライブ受信)。info.json の mode が listen のもの
+    listen = {}
+    live_dir = Path(conf.get("LIVE_DIR", "/dev/shm/fmrec-live"))
+    for f in live_dir.glob("tuner*/info.json"):
+        try:
+            info = json.loads(f.read_text(encoding="utf-8"))
+            if info.get("mode") == "listen":
+                listen[int(info["tuner"])] = info
+        except Exception:
+            pass
+
     # 実プロセスの確認
     arecord_procs = pgrep("^arecord ")
     fmradion_procs = pgrep("^airspy-fmradion")
@@ -190,7 +231,14 @@ def main():
                 return any(dev in p for p in arecord_procs)
             return False
         else:  # airspy等のSDR
-            return bool(fmradion_procs)
+            # sdr_radio.sh は argv[0] を「airspy-fmradion@tuner番号」で起動する。
+            # 印が無い(旧版で起動した)プロセスは、SDR 1台構成なら自分のものとみなす
+            tag = f"airspy-fmradion@tuner{t}"
+            if any(p.split(None, 1)[-1].split(" ", 1)[0] == tag
+                   for p in fmradion_procs):
+                return True
+            n_sdr = sum(1 for x in tuner_types if x != "shark") or 1
+            return n_sdr <= 1 and any("@tuner" not in p for p in fmradion_procs)
 
     print(f"=== チューナー使用状況  {now.strftime('%m/%d %H:%M')} ===")
     prio = conf.get("TUNER_PRIORITY", "").split()
@@ -225,7 +273,16 @@ def main():
             for e in active:
                 mark = "" if proc_rec else " (プロセス未確認)"
                 print(f"  録音中: {e['title']} "
-                      f"(〜{fmt_dt(e['end'], now)}){mark}")
+                      f"(〜{fmt_dt(e['end'], now)}){mark}{why_line(e)}")
+        elif listen.get(t):
+            li = listen[t]
+            until = ""
+            try:
+                until = f"(〜{fmt_dt(datetime.fromtimestamp(int(li['until'])), now)})"
+            except (KeyError, ValueError, TypeError):
+                pass
+            print(f"  ライブで受信中: {li.get('station', '')} "
+                  f"{li.get('freq', '')}MHz{until} — 録音が始まるときは自動で止まります")
         elif proc_rec:
             print("  録音中: (台帳外の録音プロセスあり — 手動録音?)")
         else:
@@ -238,7 +295,7 @@ def main():
         if future:
             for e in future:
                 print(f"  予約  : {fmt_dt(e['start'], now)}"
-                      f"-{fmt_dt(e['end'], now)} {e['title']}")
+                      f"-{fmt_dt(e['end'], now)} {e['title']}{why_line(e)}")
         else:
             print("  予約  : なし")
 
@@ -274,7 +331,7 @@ def main():
     if future_r:
         for e in future_r:
             print(f"  予約  : {fmt_dt(e['start'], now)}"
-                  f"-{fmt_dt(e['end'], now)} {e['title']}")
+                  f"-{fmt_dt(e['end'], now)} {e['title']}{why_line(e)}")
     else:
         print("  予約  : なし")
 

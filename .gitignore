@@ -5,6 +5,8 @@ keywords.txt
 
 # 実行時に生成されるファイル
 registered.log
+manual.txt
+guide_cache.json
 *.wav
 *.m4a
 *.mp3
@@ -22,3 +24,7 @@ feed*.xml
 
 # 開発メモ(実機環境の詳細を含むため公開しない)
 HANDOFF.md
+
+# Claude Code 用のメモと設定(実機環境の詳細を含むため公開しない)
+CLAUDE.md
+.claude/

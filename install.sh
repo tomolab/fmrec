@@ -58,9 +58,10 @@ if [ "${DO_APT}" = "yes" ]; then
     step "1. パッケージの導入"
     if ! has apt-get; then
         warn "apt が無い環境です。以下を手動で導入してください:"
-        warn "  at alsa-utils ffmpeg curl python3 python3-pip git mbuffer"
+        warn "  at alsa-utils ffmpeg curl python3 python3-pip git mbuffer fonts-noto-cjk"
     else
-        PKGS="at alsa-utils ffmpeg curl python3 python3-pip git mbuffer"
+        # fonts-noto-cjk: キーワード別Podcastフィードのアイコン(日本語の文字)用
+        PKGS="at alsa-utils ffmpeg curl python3 python3-pip git mbuffer fonts-noto-cjk"
         missing=""
         for p in ${PKGS}; do
             dpkg -s "${p}" > /dev/null 2>&1 || missing="${missing} ${p}"

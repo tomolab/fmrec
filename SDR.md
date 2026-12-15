@@ -302,13 +302,66 @@ JOAK-FM  82.5  NHK-FM      both  prefer=2  sdr=lgain=0,mgain=2,vgain=6    # 優�
 ./schedule_programs.py    # YFMの番組が [tuner2] で予約されるのを確認
 ```
 
+### Airspy を2台使う場合
+
+Airspy を2台つなぐと、2番組を同時に高音質で録れます。連続番組も、前後の番組を
+別の台に振り分けて切れ目なく録れます。
+
+airspy-fmradion は `-d 番号` で使う台を選びますが、この番号は USB の認識順で、
+抜き差しや再起動で入れ替わります。そこで **シリアル番号** で台を指定します。
+まず1台ずつ挿して、シリアル番号を控えます:
+
+```bash
+airspy_info | grep "Serial Number"      # 例: Serial Number: 0x1111111111111111
+./sdr_usbreset.py --check              # 2台挿した状態で、両方のシリアルを表示
+```
+
+fmrec.conf:
+
+```bash
+TUNER_TYPES="airspy airspy"                       # tuner0, tuner1 とも Airspy
+SDR_SERIALS="0x1111111111111111 0x2222222222222222"   # tuner0 の台, tuner1 の台
+TUNER_PRIORITY="0 1"                              # 任意: 自動割当の順番
+```
+
+`SDR_SERIALS` は TUNER_TYPES の中の airspy に前から順に対応します
+(`"airspy shark airspy"` なら tuner0 と tuner2)。録音のたびに
+`airspy-fmradion -d list` の一覧からシリアルに合う番号を引くので、挿す順番や
+ポートを変えても同じ台が同じ tuner になります。アンテナを台ごとに変える
+(例: 1台は八木アンテナ、もう1台は別方向)なら、局ごとに `tuner=` / `prefer=` で
+振り分けてください。
+
+- `SDR_SERIALS` を書かないと認識順で割り当て、ログに注意が出ます。ハング時の
+  USB リセットも、どの台か分からないため行いません
+- 指定したシリアルの台が見つからないときは「録音失敗(シリアル … の Airspy が
+  見つからない)」になり、tuner_status / index.html に警告が出ます
+- 録音・停止・状態表示・USB リセットは台ごとに行います(片方を止めても、もう
+  片方の録音は続きます)。sdr_radio.sh はプロセス名を
+  `airspy-fmradion@tuner番号` にして起動し、これで台を見分けています
+- ゲインの聴き比べを2台目で行うときは `SDR_DEVICE_INDEX=1 ./sdr_gaintest.sh 82.5`
+  (番号は `airspy-fmradion -t airspy -d list -R /dev/null` で確認)
+- 2台を同時に起動すると、受信の開始が `AIRSPY_ERROR_LIBUSB` で失敗することが
+  ありました(実機で確認)。sdr_radio.sh は台の一覧の取得〜受信開始を1台ずつ
+  順番に行い(ロックで排他)、それでも受信が始まらなければ
+  `SDR_START_CHECK_SECONDS`(既定20秒)で中断し、その台を USB リセットして
+  残り時間で録り直します。sdr_radio.log に「受信が始まらないため中断」
+  「録り直し(残りN秒)」と出ます
+- 2台同時の受信は USB の帯域と CPU を使います。Airspy Mini を 3MSPS で使う
+  なら USB2.0 の1系統でも足りますが、できれば別のポート(別のコントローラ)に
+  挿し、2台同時録音中に `top` で airspy-fmradion の CPU 使用率に余裕があるか
+  確かめてください。処理落ちするとザラザラした雑音になります
+
 ## 5. 録音の停止
 
-FM(shark)と同様に停止できます…と言いたいところですが、現状の
-stop_recording.sh は arecord(shark)と radiko のみ対応です。SDR録音の停止対応は
-実機での動作確認後に追加します(airspy-fmradionプロセスの停止と、ffmpegによる
-ファイル仕上げの連携)。それまでは `pkill -f airspy-fmradion` で止められます
-(ffmpeg側がファイルを閉じるので、そこまでの録音は残ります)。
+radioSHARK と同じく `stop_recording.sh` で止められます。
+
+```bash
+./stop_recording.sh          # 録音中の一覧から選ぶ
+./stop_recording.sh 0        # tuner0 を停止
+```
+
+止めた録音は、そこまでの内容で仕上げられます(手動停止として扱われ、
+「録音失敗」や USB リセットにはなりません)。
 
 ## 高音質化のヒント
 
