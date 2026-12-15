@@ -78,9 +78,9 @@ flowchart LR
 - **① 予約** — 毎朝5時に番組表を取得し、キーワードに当たる番組を予約します。番組表の画面で
   「録音」「毎週」「取消」を押したときは、すぐに予約を更新します。
 - **② 録音と配信** — FM は `sdr_radio.sh`(Airspy)か `shark_radio.sh`(radioSHARK2)、radiko は
-  `radiko_live.sh` か `radiko_timefree.sh` で録ります。`both` の局は FM と radiko の両方で録ります。放送済みの番組は radiko の
-  タイムフリーで取得します。録音が終わるとフィードが更新され、FM と radiko の重複は1本に
-  まとまります。
+  `radiko_live.sh`(放送中)か `radiko_timefree.sh`(放送後のタイムフリー)で録ります。
+  `both` の局は FM と radiko の両方で録ります。録音が終わるとフィードが更新され、FM と
+  radiko の重複は1本にまとまります。
 - **③ ライブ** — 録音中の局は録音の音を分けて、録音していない局は空いているチューナーで
   受信して流します。予約の時刻が来ると録音を優先します。
 
