@@ -14,6 +14,8 @@ guide_cache.json
 # radikoから取得した局ロゴ(放送局の著作物のためリポジトリに含めない。
 # 各自 fetch_logos.py を実行して取得する)
 logo_*.png
+stationlogo_*.png
+stlogo_*.png
 
 # 生成されるフィード
 feed*.xml

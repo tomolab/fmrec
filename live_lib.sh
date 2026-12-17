@@ -71,8 +71,10 @@ live_begin() {
     ti=$(printf '%s' "$5" | sed 's/[\\"]/\\&/g')
     # 最初から聴く用の置き場所。次の録音が始まっても聴き続けられるように、
     # チューナーのフォルダとは別に、録音ごとに作る
+    # (「聴く」だけの受信でも、つまみで戻れるように直近3時間分を残す)
     live_full=""
-    if [ "$2" = "rec" ] && [ "${LIVE_KEEP:-yes}" != "no" ]; then
+    live_mode="$2"
+    if [ "${LIVE_KEEP:-yes}" != "no" ]; then
         # 配信サーバーが動いていないときの消し忘れ対策(半日以上前のもの)
         find "${LIVE_DIR}" -maxdepth 1 -type d -name 'rec-*' -mmin +720 \
             -exec rm -rf {} + 2>/dev/null
@@ -108,8 +110,13 @@ live_hls() {
     d="$(live_dir_of "$1")"
     # 録音の頭からの音(消さずに残す。10秒ごとの区切り)
     if [ -n "${live_full:-}" ] && [ -d "${LIVE_DIR}/${live_full}" ]; then
+        # 録音: 頭から全部  聴くだけ: 直近3時間(10秒 x 1080)。長く聴いても
+        # メモリを使い切らないように、古いものから消す
+        local keep_opts=(-hls_playlist_type event)
+        [ "${live_mode:-rec}" = "listen" ] \
+            && keep_opts=(-hls_list_size 1080 -hls_flags delete_segments)
         full_out=(-c:a aac -b:a "${LIVE_BITRATE:-128k}"
-            -f hls -hls_time 10 -hls_playlist_type event
+            -f hls -hls_time 10 "${keep_opts[@]}"
             -hls_segment_filename "${LIVE_DIR}/${live_full}/full%05d.ts"
             "${LIVE_DIR}/${live_full}/full.m3u8")
     fi

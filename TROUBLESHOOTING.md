@@ -254,10 +254,35 @@ Basic 認証(`PODCAST_AUTH_USER` / `PODCAST_AUTH_PASS`)を設定していると�
 - パソコンの Chrome などは、再生用の部品を cdn.jsdelivr.net から読み込みます。つながらない
   環境では再生できません
 
+### radiko で聴けない
+
+- 配信サーバーを新しくしたあとは、再起動が要ります(`sudo systemctl restart fmrec-podcast.service`)
+- 録音と同じく、自分のエリアの局だけです。radiko の録音ができているか確かめます
+- 失敗の理由は `OUTPUT_DIR/record_error.log` に「radikoで聴く失敗」として残ります
+
 ### 「最初から聴く」が出ない
 
 FM で録音中の番組だけが対象です。`LIVE_KEEP` か `LIVE_STREAM` が `no` のとき、または
-`LIVE_DIR` の空きが1GB未満のときも出ません。
+`LIVE_DIR` の空きが1GB未満のときも出ません。つまみで戻れないときも同じ原因です。
+
+### 「再生」タブに録音が出ない・再生できない
+
+- 録音が終わって、フィードに載ってから出ます。すぐ出したいときは `./make_podcast.py` を
+  実行し、「更新」を押します
+- 上の欄で別のフィードを選んだままになっていないか、検索の文字が残っていないか確かめます
+- 番組別やキーワード別の新しいフィードは、ページを再読み込みすると選べるようになります
+- 「再生できません」と出るときは、録音のファイルが消されています。`./make_podcast.py` で
+  一覧から消えます
+
+### 番組表の局のボタンにロゴが出ない
+
+`OUTPUT_DIR` に `stationlogo_<局名>.png` があるか確かめます。局名は stations.conf の3列目です。局名を変えたときや、
+局を足したときは `./fetch_logos.py --station-only` と `./make_podcast.py` を実行し、ページを再読み込みします。
+
+### ホーム画面のアイコンに絵が出ない
+
+`OUTPUT_DIR` に `podcast.png` があるか確かめ、無ければ `./make_icons.py "<OUTPUT_DIR>"` と
+`./make_podcast.py` を実行します。そのあと、ホーム画面のアイコンを消して追加し直します。
 
 ---
 

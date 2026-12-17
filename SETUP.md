@@ -234,6 +234,7 @@ chmod +x *.sh *.py      # git clone なら通常は不要(実行ビット付き�
 | make_podcast.py / podcast_server.py | フィード生成 / 配信サーバー |
 | make_icons.py / fetch_logos.py | Podcastアイコン生成 / 局ロゴ取得・合成 |
 | live_lib.sh | ライブで聴くための共通処理(録音スクリプトが読み込む) |
+| radiko_play.sh | radiko の放送を「放送中」タブで聴く(配信サーバーが起動する) |
 | keyword_icon.py | キーワード別フィードのアイコン作成 |
 | tuner_status.py / stop_recording.sh | 状況確認 / 録音停止 |
 | make_stations.py | stations.conf の雛形生成 |
@@ -405,7 +406,7 @@ stations.conf の局IDを見直してください。
 | feed_<局名>.xml | 放送局別(局ロゴ入りアイコン) |
 | feed_p_<番組名>.xml | **番組別(自動生成・設定不要)**。番組画像がカバーになる |
 | feed_k_<キーワード>.xml | **キーワード別(自動生成)**。keywords.txt の1行ごと |
-| index.html | 上記の一覧と、番組表・予約・ライブ再生の画面 |
+| index.html | 上記の一覧と、番組表・予約・ライブ・録音の再生の画面 |
 
 ### 10-3. 配信サーバー
 
@@ -445,9 +446,10 @@ systemctl list-timers | grep fmrec
 | やりたいこと | コマンド |
 |---|---|
 | いまの状況を見る | `./tuner_status.py` |
-| 録音を止める | `./stop_recording.sh`(一覧) / `stop_recording.sh 0` / `all` |
+| 録音を止める | 番組表の「録音停止」か、`./stop_recording.sh`(一覧) / `stop_recording.sh 0` / `all` |
 | 1回だけ録る・取り消す | `index.html` の番組表 |
-| ライブで聴く | `index.html` の「聴く」 |
+| ライブで聴く | `index.html` の「放送中」 |
+| 録音を聴く | `index.html` の「再生」か Podcast アプリ |
 | キーワードを変えた | `./schedule_programs.py`(次回タイマーでも反映) |
 | 予約を全部作り直す | `./schedule_programs.py --reset` |
 | 局ロゴを取り直す | `./fetch_logos.py && ./make_podcast.py` |

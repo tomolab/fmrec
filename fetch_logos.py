@@ -6,10 +6,13 @@ fetch_logos.py : radikoの局ロゴをダウンロードして配信フォルダ
 stations.conf に定義された局のロゴを取得し、OUTPUT_DIR に
 logo_<局名>.png として保存する。<局名> は stations.conf の局名
 (make_podcast.py が feed_<局名>.xml を作るときと同じ正規化)。
+logo_ は Podcast 用にラジオの絵と合成するので、radiko の元の画像も
+stationlogo_<局名>.png として残す(index.html の番組表の局のボタンに使う)。
 
 使い方:
   ./fetch_logos.py            # fmrec.conf の設定に従って取得
   ./fetch_logos.py --area JP13  # エリアを明示
+  ./fetch_logos.py --station-only  # 元の画像(stationlogo_)だけ取る。Podcast のアイコンは変えない
 
 必要環境: curl または Python の urllib(radiko.jp へのアクセス)。
 """
@@ -181,6 +184,9 @@ def main():
     ap.add_argument("--out", default=conf.get("OUTPUT_DIR", "."))
     ap.add_argument("--stations",
                     default=str(BASE_DIR / "stations.conf"))
+    ap.add_argument("--station-only", action="store_true",
+                    help="radiko の元の画像(stationlogo_<局名>.png)だけ取る。"
+                         "Podcast 用の logo_<局名>.png は変えない")
     args = ap.parse_args()
 
     if args.area.lower() == "auto":
@@ -212,8 +218,14 @@ def main():
             print(f"  ロゴ無し: {sid} ({name})")
             continue
         dest = out_dir / f"logo_{safe_station(name)}.png"
+        raw = out_dir / f"stationlogo_{safe_station(name)}.png"
         try:
-            n = download(url, dest)
+            n = download(url, raw)
+            if args.station_only:
+                print(f"  取得: {raw.name} <- {url} ({n}バイト)")
+                ok += 1
+                continue
+            dest.write_bytes(raw.read_bytes())
             base = out_dir / "podcast_base.png"
             sq = squarify(dest, base_icon=base)
             note = "(ラジオアイコンに合成)" if sq and base.is_file() \
