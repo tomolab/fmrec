@@ -125,7 +125,9 @@
 | `PODCAST_PORT` | `8080` | 配信ポート(podcast_server.py が使用) |
 | `PODCAST_AUTH_USER` / `PODCAST_AUTH_PASS` | (空) | Basic認証。ユーザー名を設定すると必須になる。インターネット公開時に |
 | `PODCAST_URL_PREFIX` | (空) | 秘匿パス。設定すると `/<prefix>/` 配下だけ応答し他は404 |
+| `PODCAST_LOGIN_DAYS` | `90` | 画面(index.html)へのログインを覚える日数。使っている間は延びる。`0` で覚えない |
 | `PODCAST_TITLE` | `FM/radiko 録音` | フィードのタイトル |
+| `PODCAST_APP_NAME` | `fmrec` | ホーム画面に追加したときのアイコンの名前 |
 | `PODCAST_SPLIT_BY_STATION` | `no` | 局ごとの個別フィード(feed_<局名>.xml)も生成するか |
 | `PODCAST_DEDUP` | `yes` | FMとradikoの二重録音を統合フィードで1本にまとめるか |
 | `PODCAST_KEYWORD_FEEDS` | `yes` | キーワード別フィード(feed_k_*.xml)を keywords.txt の全行について作るか。行に `nofeed` を書くとその行だけ作らない |
@@ -145,14 +147,17 @@
 FM の1本にまとめた録音が、分かれた radiko の録音の代わりになります。`feed_radiko.xml` には
 radiko の録音がすべて残ります。
 
-### ライブで聴く(任意。index.html の「聴く」タブ)
+### ライブで聴く(任意。index.html の「放送中」タブ)
+
+radiko で聴くとき(`radiko_play.sh`)も、`LIVE_DIR`・`LIVE_KEEP`・`LIVE_MAX_MINUTES`・`LIVE_IDLE_MINUTES` が効きます。
+チューナーは使いません。
 
 | キー | 既定 | 説明 |
 |---|---|---|
 | `LIVE_STREAM` | `yes` | 録音中の局を HLS でも流すか(追いかけて聴く)。録音には影響しない |
 | `LIVE_DIR` | `/dev/shm/fmrec-live` | HLS の置き場所(メモリ上) |
 | `LIVE_BITRATE` | `128k` | 配信の AAC ビットレート |
-| `LIVE_KEEP` | `yes` | 録音中の番組を「最初から聴く」ために、録音の頭からの音を `LIVE_DIR` に残すか。1時間で約70MB。空きが1GB未満なら残さない。録音が終わり、最後に聴いてから30分ほどで消える |
+| `LIVE_KEEP` | `yes` | 「最初から聴く」や、つまみで戻って聴くための音を `LIVE_DIR` に残すか。録音中の局は録音の頭から、録音していない局は聴き始めから(直近3時間まで)。1局1時間で約70MB。空きが1GB未満なら残さない。録音が終わり、最後に聴いてから30分ほどで消える(録音していない局の分は、止めると消える) |
 | `LIVE_TUNERS` | (全部) | 空いているチューナーで聴くときに使ってよいチューナー番号(空白区切り) |
 | `LIVE_MAX_MINUTES` | `120` | 1回に聴ける最長時間(分)。`0` で上限なし(録音の前と、誰も聴いていないときには止まる) |
 | `LIVE_MARGIN_SECONDS` | `60` | 次の予約の何秒前に止めるか |

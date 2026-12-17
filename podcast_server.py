@@ -17,6 +17,7 @@ podcast_server.py : Podcast配信用の軽量HTTPサーバー
 
 import argparse
 import base64
+import hashlib
 import hmac
 import json
 import os
@@ -66,6 +67,7 @@ class RangeHandler(SimpleHTTPRequestHandler):
         通過時は self.path から秘匿パスを剥がして通常の解決に渡す。"""
         # ログ用に、秘匿パスを剥がす前の元のパスを控える
         self._orig_path = self.path
+        self._new_cookie = None
         # 秘匿パス: 指定があれば、そのプレフィックスで始まらないURLは404
         if self.url_prefix:
             if self.path == self.url_prefix:
@@ -75,11 +77,21 @@ class RangeHandler(SimpleHTTPRequestHandler):
             else:
                 self.send_error(404)
                 return False
+        # ホーム画面に追加するとき、iPhone はアイコンとアプリ情報を認証なしで取りに
+        # 来る。この2つだけは認証なしで渡す(番組の情報は含まない。秘匿パスは必要)
+        if (self.command in ("GET", "HEAD")
+                and self.path in ("/app-icon.png", "/manifest.json")):
+            return True
         # Basic認証: ユーザー名が設定されていれば必須
         if self.auth_user:
             hdr = self.headers.get("Authorization", "")
-            ok = False
-            if hdr.startswith("Basic "):
+            exp = self._login_expiry()      # 以前のログインの印(Cookie)
+            ok = exp > 0
+            if ok:
+                # 使っている間は延長する
+                if exp - time.time() < self.login_days * 86400 - 7 * 86400:
+                    self._new_cookie = self._make_login()
+            elif hdr.startswith("Basic "):
                 try:
                     dec = base64.b64decode(hdr[6:]).decode("utf-8")
                     u, _, p = dec.partition(":")
@@ -87,6 +99,9 @@ class RangeHandler(SimpleHTTPRequestHandler):
                           and hmac.compare_digest(p, self.auth_pass))
                 except Exception:
                     ok = False
+                # 画面を開いたときだけ印を渡す(Podcast アプリには渡さない)
+                if ok and self.path.split("?")[0] in ("/", "/index.html"):
+                    self._new_cookie = self._make_login()
             if not ok:
                 self.send_response(401)
                 self.send_header("WWW-Authenticate", 'Basic realm="fmrec"')
@@ -94,6 +109,46 @@ class RangeHandler(SimpleHTTPRequestHandler):
                 self.end_headers()
                 return False
         return True
+
+    # --- ログインの記憶 ---
+    # ホーム画面のアイコンや Safari は Basic認証を覚えないことがあるので、一度
+    # 通ったら期限付きの署名を Cookie で渡す。パスワードは入れない。署名の鍵は
+    # ユーザー名とパスワードから作るので、パスワードを変えれば全部無効になる
+    login_days = 90          # fmrec.conf の PODCAST_LOGIN_DAYS。0 で覚えない
+    LOGIN_COOKIE = "fmrec_login"
+
+    def _login_sign(self, exp):
+        key = f"{self.auth_user}\0{self.auth_pass}".encode("utf-8")
+        return hmac.new(key, f"fmrec-login:{exp}".encode("ascii"),
+                        hashlib.sha256).hexdigest()
+
+    def _login_expiry(self):
+        """正しく、期限内の印があればその期限(epoch秒)、なければ 0"""
+        if self.login_days <= 0:
+            return 0
+        for part in self.headers.get("Cookie", "").split(";"):
+            name, _, val = part.strip().partition("=")
+            m = re.match(r"^([0-9]{1,12})\.([0-9a-f]{64})$", val)
+            if name != self.LOGIN_COOKIE or not m:
+                continue
+            exp = int(m.group(1))
+            if (hmac.compare_digest(m.group(2), self._login_sign(exp))
+                    and time.time() < exp <= time.time()
+                    + self.login_days * 86400 + 60):
+                return exp
+        return 0
+
+    def _make_login(self):
+        if self.login_days <= 0:
+            return None
+        age = self.login_days * 86400
+        exp = int(time.time()) + age
+        # SameSite=Lax: よそのページからの書き込み(POST)には付かない
+        c = (f"{self.LOGIN_COOKIE}={exp}.{self._login_sign(exp)}; Max-Age={age}; "
+             f"Path={self.url_prefix or '/'}; HttpOnly; SameSite=Lax")
+        if self.headers.get("X-Forwarded-Proto", "") == "https":
+            c += "; Secure"
+        return c
 
     # --- 設定API(index.html のキーワード編集フォームから使う) ---
     # 書き込みを伴うため、Basic認証が設定されているときだけ有効にする
@@ -242,7 +297,10 @@ class RangeHandler(SimpleHTTPRequestHandler):
             if data is None:
                 return True
             if self.path == "/api/live/start":
-                self._json(*self._live_start(str(data.get("sid", ""))))
+                self._json(*self._live_start(str(data.get("sid", "")),
+                                             str(data.get("src", ""))))
+            elif str(data.get("key", "")).startswith("rk-"):
+                self._json(*self._live_stop(str(data.get("key"))))
             else:
                 try:
                     t = int(data.get("tuner", -1))
@@ -251,6 +309,13 @@ class RangeHandler(SimpleHTTPRequestHandler):
                 self._json(*self._live_stop(t))
             return True
 
+        if self.path == "/api/record/stop":
+            if not self._api_enabled():
+                return True
+            data = self._read_json()
+            if data is not None:
+                self._json(*self._record_stop(str(data.get("pid", ""))))
+            return True
         if self.path in ("/api/manual", "/api/weekly"):
             if not self._api_enabled():
                 return True
@@ -325,6 +390,76 @@ class RangeHandler(SimpleHTTPRequestHandler):
             tmp.replace(path)
         return None
 
+    def _recording_of(self, pid):
+        """番組 pid をいま録音しているもの("0" などのチューナー番号、"R"=radiko)。
+        連結録音では台帳の番組IDが違うので、局と時間の重なりで探す(_guide と同じ)"""
+        fmt = "%Y%m%d%H%M%S"
+        base = Path(self.base_dir)
+        cache = json.loads((base / "guide_cache.json").read_text(
+            encoding="utf-8"))
+        g = next((x for x in cache.get("programs", [])
+                  if x.get("pid") == pid), None)
+        rp = base / "registered.log"
+        if not g or not rp.exists():
+            return []
+        st = datetime.strptime(g["start"], fmt)
+        en = datetime.strptime(g["end"], fmt)
+        now = datetime.now()
+        if not st <= now < en:
+            return []
+        dur = max((en - st).total_seconds(), 1)
+        out = set()
+        for line in rp.read_text(encoding="utf-8").splitlines():
+            f = line.split("\t")
+            if len(f) < 4 or f[0].split("#")[0].rsplit("_", 1)[0] != g["sid"]:
+                continue
+            try:
+                bs = datetime.strptime(f[2], fmt)
+                be = datetime.strptime(f[3], fmt)
+            except ValueError:
+                continue
+            if (bs <= now < be and (f[1].isdigit() or f[1] == "R")
+                    and (min(en, be) - max(st, bs)).total_seconds()
+                    >= dur * 0.5):
+                out.add(f[1])
+        return sorted(out)
+
+    def _record_stop(self, pid):
+        """録音中の番組を止める。ここまでの録音は残り、この回は録り直さない"""
+        if not self.PID_RE.match(pid):
+            return 400, {"error": f"番組IDが不正です: {pid!r}"}
+        script = Path(self.base_dir) / "stop_recording.sh"
+        if not script.exists():
+            return 500, {"error": "stop_recording.sh が見つかりません"}
+        # 予約の更新中に止めると、更新側が録り直しを入れてしまうことがある
+        if self._schedule_lock.locked():
+            return 409, {"error": "予約処理を実行中です。少し待ってください"}
+        try:
+            kinds = self._recording_of(pid)
+        except Exception as e:
+            return 500, {"error": f"録音の状態を調べられません: {e}"}
+        if not kinds:
+            return 409, {"error": "この番組は録音中ではありません"}
+        # 先に「この回は録らない」と書く(止めたあとの録り直しを防ぐ)
+        err = self._update_manual("skip", pid)
+        if err:
+            return 400, {"error": err}
+        out, ok = [], True
+        for k in kinds:
+            args = ["radiko", pid.rsplit("_", 1)[0]] if k == "R" else [k]
+            try:
+                r = subprocess.run([str(script)] + args, capture_output=True,
+                                   text=True, timeout=60)
+                out.append((r.stdout + r.stderr).strip())
+                ok = ok and r.returncode == 0
+            except (OSError, subprocess.TimeoutExpired) as e:
+                out.append(f"停止に失敗: {e}")
+                ok = False
+        code, res = self._run_schedule()
+        out.append(res.get("output") or res.get("error", ""))
+        return 200, {"ok": ok and code == 200 and bool(res.get("ok")),
+                     "output": "\n".join(x for x in out if x)}
+
     def _add_weekly(self, sid, kw):
         """keywords.txt に「キーワード @局ID」を1行足す(同じ行があれば何もしない)"""
         kw = " ".join(kw.split())
@@ -349,9 +484,12 @@ class RangeHandler(SimpleHTTPRequestHandler):
     # ---- ライブで聴く(index.html の「聴く」タブ) ----
     live_dir = "/dev/shm/fmrec-live"
     _live_lock = threading.Lock()
-    _full_seen = {}   # rec-<開始>-t<tuner> -> 最後に取りに来た時刻
-    _live_seen = {}   # tuner番号 -> 最後にプレイリストを取りに来た時刻
-    _live_pending = {}  # tuner番号 -> (sid, 起動した時刻)。info.json ができるまで
+    _full_seen = {}   # rec-<開始>-t<tuner> / rec-<開始>-rk-<局ID> -> 最後に取りに来た時刻
+    _live_seen = {}   # フォルダ名(tuner0 / rk-<局ID>) -> 最後にプレイリストを取りに来た時刻
+    # 起動したばかりで info.json がまだ無いもの。準備中に止められても止められるよう、
+    # 起動したプロセスグループも覚える
+    _live_pending = {}  # tuner番号 -> (sid, 起動した時刻, pgid)
+    _rk_pending = {}    # radiko の局ID -> (起動した時刻, pgid)
 
     def _serve_live(self):
         """LIVE_DIR の HLS(index.m3u8 / *.ts)を返す。キャッシュさせない"""
@@ -359,8 +497,8 @@ class RangeHandler(SimpleHTTPRequestHandler):
         rel = unquote(urlparse(self.path).path)[len("/live/"):]
         rel = os.path.normpath(rel)
         if rel.startswith("..") or os.path.isabs(rel) or not re.match(
-                r"^(tuner\d+/(index\.m3u8|seg\d+\.ts)"
-                r"|rec-\d+-t\d+/full(\.m3u8|\d+\.ts))$", rel):
+                r"^((tuner\d+|rk-[A-Za-z0-9-]+)/(index\.m3u8|seg\d+\.ts)"
+                r"|rec-\d+-(t\d+|rk-[A-Za-z0-9-]+)/full(\.m3u8|\d+\.ts))$", rel):
             self.send_error(404)
             return
         full = os.path.join(self.live_dir, rel)
@@ -368,7 +506,7 @@ class RangeHandler(SimpleHTTPRequestHandler):
         if is_full:
             RangeHandler._full_seen[rel.split("/")[0]] = time.time()
         elif rel.endswith(".m3u8"):
-            RangeHandler._live_seen[int(rel.split("/")[0][5:])] = time.time()
+            RangeHandler._live_seen[rel.split("/")[0]] = time.time()
         try:
             with open(full, "rb") as f:
                 body = f.read()
@@ -413,7 +551,7 @@ class RangeHandler(SimpleHTTPRequestHandler):
         if not base.is_dir():
             return out
         now = time.time()
-        for d in sorted(base.glob("tuner*")):
+        for d in sorted(list(base.glob("tuner*")) + list(base.glob("rk-*"))):
             try:
                 info = json.loads((d / "info.json").read_text(encoding="utf-8"))
             except Exception:
@@ -422,11 +560,13 @@ class RangeHandler(SimpleHTTPRequestHandler):
             if not alive and now > float(info.get("started", 0)) + 30:
                 shutil.rmtree(d, ignore_errors=True)
                 continue
+            info["key"] = d.name
             info["url"] = f"live/{d.name}/index.m3u8"
             info["ready"] = (d / "index.m3u8").exists()
             # 録音の頭から聴けるもの(live_lib.sh の LIVE_KEEP)
             fd = str(info.pop("full", "") or "")
-            if re.match(r"^rec-\d+-t\d+$", fd) and (base / fd / "full.m3u8").exists():
+            if re.match(r"^rec-\d+-(t\d+|rk-[A-Za-z0-9-]+)$", fd) \
+                    and (base / fd / "full.m3u8").exists():
                 info["full_url"] = f"live/{fd}/full.m3u8"
             out.append(info)
         return out
@@ -447,11 +587,12 @@ class RangeHandler(SimpleHTTPRequestHandler):
         except ValueError:
             margin, max_min = 60, 120
         streams = self._live_streams()
-        used = {int(x.get("tuner", -1)) for x in streams}
+        used = {int(x.get("tuner", -1)) for x in streams if "tuner" in x}
         # 起動したばかりで info.json がまだ無いもの(45秒まで)
         nowt = time.time()
         pending = {}
-        for t, (psid, ts) in list(RangeHandler._live_pending.items()):
+        for t, pv in list(RangeHandler._live_pending.items()):
+            psid, ts = pv[0], pv[1]
             if t in used or nowt - ts > 45:
                 RangeHandler._live_pending.pop(t, None)
             else:
@@ -524,17 +665,35 @@ class RangeHandler(SimpleHTTPRequestHandler):
                                        "end": g["end"], "img": g.get("img", "")}
         except Exception:
             pass
+        rk_streams = {x.get("sid"): x for x in streams if x.get("src") == "radiko"}
+        for k, pv in list(RangeHandler._rk_pending.items()):
+            if k in rk_streams or nowt - pv[0] > 45:
+                RangeHandler._rk_pending.pop(k, None)
         for sid, v in st.items():
             freq, name, mode = v[0], v[1], v[2]
-            if freq is None or mode == "radiko":
+            fm = freq is not None and mode != "radiko"
+            rk = mode in ("radiko", "both")
+            if not fm and not rk:
                 continue
-            item = {"sid": sid, "name": name, "freq": freq,
-                    "now": onair.get(sid)}
+            item = {"sid": sid, "name": name, "freq": freq if fm else None,
+                    "fm": fm, "now": onair.get(sid)}
+            # radiko で聴けるか(受信機は使わないので、いつでも聴ける)
+            if rk:
+                item["radiko"] = {}
+                if sid in rk_streams:
+                    item["radiko"]["stream"] = rk_streams[sid]
+                elif sid in RangeHandler._rk_pending:
+                    item["radiko"]["stream"] = {
+                        "key": f"rk-{sid}", "src": "radiko", "mode": "listen",
+                        "station": name, "ready": False,
+                        "url": f"live/rk-{sid}/index.m3u8"}
             # 局ロゴ(fetch_logos.py で配信フォルダに置いたもの)があれば
             logo = "logo_" + re.sub(r"[^\w\-]", "_", name) + ".png"
             if (Path(self.directory) / logo).is_file():
                 item["logo"] = logo
             for x in streams:
+                if not fm or x.get("src") == "radiko":
+                    continue
                 try:
                     same = abs(float(x.get("freq", 0)) - freq) < 0.05
                 except ValueError:
@@ -542,21 +701,57 @@ class RangeHandler(SimpleHTTPRequestHandler):
                 if same:
                     item["stream"] = x
                     break
-            if "stream" not in item and sid in pending:
+            if fm and "stream" not in item and sid in pending:
                 item["stream"] = {"tuner": pending[sid], "mode": "listen",
                                   "station": name, "ready": False,
                                   "url": f"live/tuner{pending[sid]}/index.m3u8"}
-            if "stream" not in item and free:
+            if fm and "stream" not in item and free:
                 item["free"] = free[0]
             stations.append(item)
         return {"stations": stations, "streams": streams, "free": free,
-                "now": now.strftime(fmt)}
+                "now": now.strftime(fmt), "epoch": time.time()}
 
-    def _live_start(self, sid):
+    def _radiko_start(self, item):
+        """radiko で聴く。radiko_play.sh が LIVE_DIR/rk-<局ID>/ に配信を作る"""
+        sid = item["sid"]
+        x = item["radiko"].get("stream")
+        if x:
+            return 200, {"ok": True, "url": x["url"], "mode": "listen",
+                         "src": "radiko", "key": x["key"]}
+        conf = self._conf()
+        try:
+            max_min = int(conf.get("LIVE_MAX_MINUTES", "120"))
+        except ValueError:
+            max_min = 120
+        mins = max_min if max_min > 0 else 7 * 24 * 60
+        script = Path(self.base_dir) / "radiko_play.sh"
+        if not script.exists():
+            return 500, {"error": "radiko_play.sh が見つかりません"}
+        try:
+            proc = subprocess.Popen([str(script), sid, str(mins), item["name"]],
+                                    cwd=self.base_dir, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL,
+                                    start_new_session=True)
+            threading.Thread(target=proc.wait, daemon=True).start()
+        except OSError as e:
+            return 500, {"error": f"起動できません: {e}"}
+        RangeHandler._rk_pending[sid] = (time.time(), proc.pid)
+        return 200, {"ok": True, "url": f"live/rk-{sid}/index.m3u8",
+                     "mode": "listen", "src": "radiko", "key": f"rk-{sid}",
+                     "minutes": mins}
+
+    def _live_start(self, sid, src=""):
         with self._live_lock:
             state = self._live_state()
             item = next((x for x in state["stations"] if x["sid"] == sid), None)
             if not item:
+                return 404, {"error": f"FM でも radiko でも聴けない局です: {sid}"}
+            if src == "radiko":
+                if "radiko" not in item:
+                    return 404, {"error": f"radiko で聴けない局です: {sid}"}
+                return self._radiko_start(item)
+            if not item.get("fm"):
                 return 404, {"error": f"FM で受信できる局ではありません: {sid}"}
             if "stream" in item:
                 return 200, {"ok": True, "url": item["stream"]["url"],
@@ -599,18 +794,32 @@ class RangeHandler(SimpleHTTPRequestHandler):
                 threading.Thread(target=proc.wait, daemon=True).start()
             except OSError as e:
                 return 500, {"error": f"起動できません: {e}"}
-            RangeHandler._live_pending[t] = (sid, time.time())
+            RangeHandler._live_pending[t] = (sid, time.time(), proc.pid)
             return 200, {"ok": True, "url": f"live/tuner{t}/index.m3u8",
                          "mode": "listen", "tuner": t, "minutes": mins}
 
     def _live_stop(self, tuner):
+        """tuner: チューナー番号、または radiko のフォルダ名(rk-<局ID>)"""
         import shutil
-        RangeHandler._live_pending.pop(tuner, None)
-        d = Path(self.live_dir) / f"tuner{tuner}"
+        if isinstance(tuner, str):
+            if not re.match(r"^rk-[A-Za-z0-9-]+$", tuner):
+                return 400, {"error": "止める対象が不正です"}
+            pv = RangeHandler._rk_pending.pop(tuner[3:], None)
+            ppg = pv[1] if pv else 0
+            d = Path(self.live_dir) / tuner
+        else:
+            pv = RangeHandler._live_pending.pop(tuner, None)
+            ppg = pv[2] if pv and len(pv) > 2 else 0
+            d = Path(self.live_dir) / f"tuner{tuner}"
         try:
             info = json.loads((d / "info.json").read_text(encoding="utf-8"))
         except Exception:
-            return 404, {"error": "そのチューナーではライブ配信していません"}
+            # 起動したばかりで info.json がまだ無い(準備中に別の局を選んだときなど)。
+            # 起動したプロセスグループを止める。これをしないと受信が残り、止められなくなる
+            if ppg > 1 and self._alive(ppg):
+                info = {"mode": "listen", "pgid": ppg}
+            else:
+                return 404, {"error": "そのチューナーではライブ配信していません"}
         if info.get("mode") != "listen":
             return 409, {"error": "録音中の配信は止められません(録音が止まるため)。"
                                   "再生だけ止めてください"}
@@ -618,10 +827,10 @@ class RangeHandler(SimpleHTTPRequestHandler):
         if pgid > 1:
             try:
                 os.killpg(pgid, 15)
-                for _ in range(10):
+                for _ in range(100):
                     if not self._alive(pgid):
                         break
-                    time.sleep(1)
+                    time.sleep(0.1)
                 if self._alive(pgid):
                     os.killpg(pgid, 9)
             except OSError:
@@ -636,10 +845,23 @@ class RangeHandler(SimpleHTTPRequestHandler):
         if now_mode == "rec":
             return 200, {"ok": True}
         pat = f"^airspy-fmradion@tuner{tuner}( |$)"
-        subprocess.run(["pkill", "-TERM", "-f", pat], capture_output=True)
-        time.sleep(1)
-        subprocess.run(["pkill", "-KILL", "-f", pat], capture_output=True)
+        # radiko は受信機を使わないので、名前で止めるものは無い
+        if not isinstance(tuner, str) and subprocess.run(["pkill", "-TERM", "-f", pat],
+                          capture_output=True).returncode == 0:
+            # 終わるまで最大2秒待つ。残っていれば強制終了
+            for _ in range(20):
+                if subprocess.run(["pgrep", "-f", pat],
+                                  capture_output=True).returncode != 0:
+                    break
+                time.sleep(0.1)
+            else:
+                subprocess.run(["pkill", "-KILL", "-f", pat],
+                               capture_output=True)
         shutil.rmtree(d, ignore_errors=True)
+        # 戻って聴くために残した音も、止めたら要らない
+        fd = str(info.get("full", "") or "")
+        if re.match(r"^rec-\d+-(t\d+|rk-[A-Za-z0-9-]+)$", fd):
+            shutil.rmtree(Path(self.live_dir) / fd, ignore_errors=True)
         return 200, {"ok": True}
 
     def _guide(self):
@@ -714,13 +936,17 @@ class RangeHandler(SimpleHTTPRequestHandler):
                 "FMREC_STATIONS", base / "stations.conf")))
             cache["fm"] = sorted(sid for sid, v in stl.items()
                                  if v[0] is not None and v[2] != "radiko")
+            # radiko で聴ける局
+            cache["radiko"] = sorted(sid for sid, v in stl.items()
+                                     if v[2] in ("radiko", "both"))
             # そのうち、録音中で「最初から聴く」ができる局
             freqs = [float(x.get("freq") or 0) for x in self._live_streams()
-                     if x.get("full_url")]
+                     if x.get("full_url") and x.get("mode") == "rec"]
             cache["full"] = [sid for sid in cache["fm"]
                              if any(abs(stl[sid][0] - q) < 0.05 for q in freqs)]
         except Exception:
             cache.setdefault("fm", [])
+            cache.setdefault("radiko", [])
             cache["full"] = []
         return 200, cache
 
@@ -796,6 +1022,9 @@ class RangeHandler(SimpleHTTPRequestHandler):
                 remaining -= len(data)
 
     def end_headers(self):
+        if getattr(self, "_new_cookie", None):
+            self.send_header("Set-Cookie", self._new_cookie)
+            self._new_cookie = None
         # 通常のGET応答にもAccept-Rangesを付ける
         if not getattr(self, "_ar_sent", False):
             self.send_header("Accept-Ranges", "bytes")
@@ -844,14 +1073,18 @@ def live_idle_watch(idle_min):
             for info in RangeHandler._live_streams(RangeHandler):
                 if info.get("mode") != "listen":
                     continue
-                t = int(info.get("tuner", -1))
-                last = max(RangeHandler._live_seen.get(t, 0),
+                key = info.get("key", "")
+                t = key if key.startswith("rk-") else int(info.get("tuner", -1))
+                # つまみで戻って聴いている間は rec-* のほうを取りに来る
+                fd = info.get("full_url", "//").split("/")[1]
+                last = max(RangeHandler._live_seen.get(key, 0),
+                           RangeHandler._full_seen.get(fd, 0),
                            float(info.get("started", 0)))
                 if now - last > idle_min * 60:
                     sys.stderr.write(f"ライブ: 聴いている人がいないので止めます "
-                                     f"tuner{t} {info.get('station', '')}\n")
+                                     f"{key} {info.get('station', '')}\n")
                     RangeHandler._live_stop(RangeHandler, t)
-                    RangeHandler._live_seen.pop(t, None)
+                    RangeHandler._live_seen.pop(key, None)
         except Exception as e:
             sys.stderr.write(f"ライブ監視のエラー: {e}\n")
 
@@ -891,6 +1124,10 @@ def main():
     # アクセス制御(インターネット公開時用)
     RangeHandler.auth_user = conf.get("PODCAST_AUTH_USER", "")
     RangeHandler.auth_pass = conf.get("PODCAST_AUTH_PASS", "")
+    try:
+        RangeHandler.login_days = int(conf.get("PODCAST_LOGIN_DAYS", "90"))
+    except ValueError:
+        pass
     prefix = conf.get("PODCAST_URL_PREFIX", "").strip("/")
     RangeHandler.url_prefix = f"/{prefix}" if prefix else ""
     base_dir = Path(__file__).resolve().parent

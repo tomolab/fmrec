@@ -178,7 +178,8 @@ echo "file : ${fullfilename}.m4a"
 if [ -z "${live_only}" ] && command -v live_preempt > /dev/null 2>&1; then
     live_preempt "${tuner}"
 fi
-sleep 2s
+# 「聴く」だけのときは、早く鳴らすために待たない
+[ -n "${live_only}" ] || sleep 2s
 radio -c "${shark_no}" -qf "${freq}"
 
 endtime=$(( minutes * 60 ))

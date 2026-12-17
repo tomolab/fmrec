@@ -192,8 +192,12 @@ PODCAST_PORT="8080"
 #PODCAST_URL_PREFIX="<openssl rand -hex 8 の出力>"
 # 公開時の PODCAST_BASE_URL は認証と秘匿パスを含めた形にする:
 #PODCAST_BASE_URL="https://radio:パスワード@<マシン名>.<tailnet>.ts.net/<秘匿パス>"
+# 画面(index.html)へのログインを覚える日数。使っている間は延びる。0 で覚えない
+#PODCAST_LOGIN_DAYS="90"
 # フィードのタイトル
 PODCAST_TITLE="わが家のラジオ録音"
+# スマホのホーム画面に追加したときのアイコンの名前
+#PODCAST_APP_NAME="fmrec"
 # 局ごとの個別フィードも生成するか(yes/no)
 PODCAST_SPLIT_BY_STATION="yes"
 # 同じ番組をFMとradikoで二重録音(both)している場合、
@@ -219,8 +223,9 @@ PODCAST_AUTO_FEED="yes"
 # 生成には Pillow と日本語フォント(sudo apt install fonts-noto-cjk)が必要
 #PODCAST_ICON_FONT="/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"
 
-# --- ライブで聴く(index.html の「聴く」タブ) ---
+# --- ライブで聴く(index.html の「放送中」タブ) ---
 # 録音中の局は、録音の音を分けて HLS でも流す(録音には影響しない)。
+# radiko の局も radiko_play.sh で聴ける(チューナーは使わない。下の LIVE_* の多くが効く)。
 # 録音していない局は、空いているチューナーで受信して流す(録音が必ず優先)。
 # 録音中の局も HLS で流すか(yes/no)。no にすると「追いかけて聴く」が無くなる
 #LIVE_STREAM="yes"
@@ -228,8 +233,8 @@ PODCAST_AUTO_FEED="yes"
 #LIVE_DIR="/dev/shm/fmrec-live"
 # 配信の音質(AAC)
 #LIVE_BITRATE="128k"
-# 録音中の番組を「最初から聴く」ために、録音の頭からの音を残すか(yes/no)。
-# メモリを1時間あたり約70MB使う。空きが1GB未満なら残さない
+# 「最初から聴く」や、つまみで戻って聴くための音を残すか(yes/no)。録音していない
+# 局は直近3時間まで。メモリを1局1時間あたり約70MB使う。空きが1GB未満なら残さない
 #LIVE_KEEP="yes"
 # 「聴く」に使ってよいチューナー(空白区切り。省略時は全部)。例: radioSHARK だけ
 #LIVE_TUNERS="1"
