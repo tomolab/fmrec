@@ -1176,6 +1176,14 @@ LIVE_SECTION = r"""
         album: 'fmrec ライブ', artwork: art }); }catch(e){}
     }
   }
+  // その局を FM で聴くときに使うチューナー。自分がチューナーで聴いているときは、
+  // それを止めて替えるので、止めたあとに使うチューナー(サーバーの swap)
+  // 局を替えている途中(前の受信を止めている間)も、止めているチューナーを基準にする
+  let swapFrom=null;
+  function fmFree(st){
+    const t=cur&&cur.mode==='listen'&&cur.src!=='radiko'?cur.tuner:swapFrom;
+    const sw=t!=null&&S&&S.swap&&S.swap[String(t)];
+    return sw||st.free||null; }
   // この端末で始めた受信(チューナーで受信 / radiko)。ページを開き直しても覚えておき、
   // 別の局を聴くときや「閉じる」で止める(止めないとチューナーがふさがったまま残る)
   function mine(v){ try{ if(v===undefined) return JSON.parse(localStorage.getItem('fmrecMyListen')||'null');
@@ -1331,8 +1339,10 @@ LIVE_SECTION = r"""
     // 別の局を空きチューナーで聴いていたら、先にそちらを止める(チューナーを空ける)
     if(cur&&cur.mode==='listen'&&(cur.sid!==st.sid||cur.src!==src||full)){
       const c=cur; cur=null; clearTimeout(waitTimer); detach(); mine(null);
+      if(c.src!=='radiko') swapFrom=c.tuner;
       try{ await fetch('api/live/stop',{method:'POST',credentials:'include',
         headers:{'Content-Type':'application/json'},body:JSON.stringify({tuner:c.tuner,key:c.key})}); }catch(e){}
+      finally{ setTimeout(()=>{ swapFrom=null; },1500); }
       if(q!==seq) return;
     }
     // ページを開き直す前に始めた受信が残っていれば止める
@@ -1388,13 +1398,14 @@ LIVE_SECTION = r"""
       }
       let label, cls='st', can=true;
       const rk=st.radiko, rks=rk&&rk.stream;
+      // 自分がチューナーで聴いているときは、それを止めて替えたときに使うチューナーを出す
       if(rks&&!st.stream){ label='radiko で受信中'; cls+=' ls'; }
       else if(!st.fm){ label='radiko で聴けます'; }
       else if(st.stream){
         const x=st.stream;
         if(x.mode==='rec'){ label='録音中「'+(x.title||'')+'」'+(x.until?' 〜'+hm(x.until):''); cls+=' rec'; }
         else { label='受信中(tuner'+x.tuner+')'+(x.until&&x.until-Date.now()/1000<86400?' 〜'+hm(x.until):''); cls+=' ls'; }
-      } else if(st.free){ const f=st.free;
+      } else if(fmFree(st)){ const f=fmFree(st);
         label='tuner'+f.tuner+'('+f.type+') で '
           +(f.stop==='none'?'聴けます(止めるまで)':untilHm(f.minutes)+' まで'
           +(f.stop==='rec'?'(このあと録音があるため)':'(1回の上限 '+Math.round(f.minutes/60*10)/10+'時間)')); }
@@ -1405,7 +1416,7 @@ LIVE_SECTION = r"""
       lt.appendChild(el('span',cls,label)); li.appendChild(lt);
       const here=cur&&cur.sid===st.sid;
       // 「聴く」は FM が使えれば FM、使えなければ radiko
-      const viaFM=st.fm&&!!(st.stream||st.free), main=viaFM?'':'radiko';
+      const viaFM=st.fm&&!!(st.stream||fmFree(st)), main=viaFM?'':'radiko';
       const playing=here&&!cur.full&&cur.src===main;
       if(here) li.classList.add('playing');
       const b=el('button','',playing?'再生中':'▶︎ 聴く'); b.disabled=!can||playing;
@@ -1458,7 +1469,7 @@ LIVE_SECTION = r"""
     if(!st){ say('この局は聴けません',true); return; }
     if(cur&&cur.sid===sid&&!full&&!cur.full) return;
     // FM で聴けなければ radiko(録音中の「最初から」は FM の録音だけ)
-    if(!full&&!(st.fm&&(st.stream||st.free))&&st.radiko){ start(st,false,'radiko'); return; }
+    if(!full&&!(st.fm&&(st.stream||fmFree(st)))&&st.radiko){ start(st,false,'radiko'); return; }
     if(full&&cur&&cur.full&&st.stream&&cur.url===st.stream.full_url) return;
     start(st,full);
   };
