@@ -618,31 +618,45 @@ class RangeHandler(SimpleHTTPRequestHandler):
                     busy.add(t)
                 elif st > now and (t not in nxt or st < nxt[t]):
                     nxt[t] = st
-        free = []
-        for t in allowed:
-            if t in busy or t in used:
-                continue
-            # real: 次の予約(の margin 秒前)まで空いている分数。予約が無ければ大きな値
-            if t in nxt:
-                real = int(((nxt[t] - now).total_seconds() - margin) // 60)
-            else:
-                real = 10 ** 6
-            # LIVE_MAX_MINUTES="0" は上限なし(実際は7日で頭打ち。
-            # 録音の前と、誰も聴いていないときには止まる)
-            cap = max_min if max_min > 0 else 7 * 24 * 60
-            mins = min(real, cap)
-            if mins >= 5:
-                if real <= cap:
-                    stop = "rec"       # 次の録音のため
-                elif max_min > 0:
-                    stop = "max"       # 1回の上限
+        def calc_free(used):
+            free = []
+            for t in allowed:
+                if t in busy or t in used:
+                    continue
+                # real: 次の予約(の margin 秒前)まで空いている分数。予約が無ければ大きな値
+                if t in nxt:
+                    real = int(((nxt[t] - now).total_seconds() - margin) // 60)
                 else:
-                    stop = "none"      # 止めるまで
-                free.append({"tuner": t, "type": types[t], "minutes": mins,
-                             "stop": stop, "real": real})
-        # 次の予約まで長く空いているチューナーを先に使う(すぐ録音に使う
-        # チューナーを、聴くことで塞がないように)
-        free.sort(key=lambda x: (-x["real"], x["tuner"]))
+                    real = 10 ** 6
+                # LIVE_MAX_MINUTES="0" は上限なし(実際は7日で頭打ち。
+                # 録音の前と、誰も聴いていないときには止まる)
+                cap = max_min if max_min > 0 else 7 * 24 * 60
+                mins = min(real, cap)
+                if mins >= 5:
+                    if real <= cap:
+                        stop = "rec"       # 次の録音のため
+                    elif max_min > 0:
+                        stop = "max"       # 1回の上限
+                    else:
+                        stop = "none"      # 止めるまで
+                    free.append({"tuner": t, "type": types[t], "minutes": mins,
+                                 "stop": stop, "real": real})
+            # 次の予約まで長く空いているチューナーを先に使う(すぐ録音に使う
+            # チューナーを、聴くことで塞がないように)
+            free.sort(key=lambda x: (-x["real"], x["tuner"]))
+            return free
+        free = calc_free(used)
+        # 聴いているチューナーを止めて別の局に替えたら、どのチューナーを使うか
+        # (画面は、自分が聴いているときはこちらを表示する)
+        swap = {}
+        # 受信を始めたばかり(info.json がまだ無い)のチューナーも含める
+        listen_t = {int(x["tuner"]) for x in streams
+                    if x.get("mode") == "listen" and "tuner" in x}
+        listen_t |= set(pending.values())
+        for t0 in listen_t:
+            f2 = calc_free(used - {t0})
+            if f2:
+                swap[str(t0)] = f2[0]
         stations = []
         try:
             sys.path.insert(0, self.base_dir)
@@ -708,7 +722,7 @@ class RangeHandler(SimpleHTTPRequestHandler):
             if fm and "stream" not in item and free:
                 item["free"] = free[0]
             stations.append(item)
-        return {"stations": stations, "streams": streams, "free": free,
+        return {"stations": stations, "streams": streams, "free": free, "swap": swap,
                 "now": now.strftime(fmt), "epoch": time.time()}
 
     def _radiko_start(self, item):

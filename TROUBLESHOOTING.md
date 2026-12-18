@@ -254,6 +254,11 @@ Basic 認証(`PODCAST_AUTH_USER` / `PODCAST_AUTH_PASS`)を設定していると�
 - パソコンの Chrome などは、再生用の部品を cdn.jsdelivr.net から読み込みます。つながらない
   環境では再生できません
 
+### 前に聴いていた局が止まらない
+
+「放送中」タブを開き、その局の「止める」を押します。押し忘れても、聴いている人がいなければ
+数分で自動で止まります(`LIVE_IDLE_MINUTES`)。
+
 ### radiko で聴けない
 
 - 配信サーバーを新しくしたあとは、再起動が要ります(`sudo systemctl restart fmrec-podcast.service`)
