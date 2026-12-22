@@ -76,6 +76,7 @@
 | `LEAD_SECONDS` | `60` | 番組の何秒前に録音の準備を始めるか |
 | `PRE_ROLL_SECONDS` | `5` | 番組の何秒前から録るか |
 | `EXTRA_MINUTES` | `1` | 番組の終わりから余分に録る分数 |
+| `EXTRA_SECONDS` | (なし) | FM だけ秒で指定する(例 `30`)。書けば FM は `EXTRA_MINUTES` の代わりにこれを使う。radiko は `EXTRA_MINUTES` のまま |
 | `RADIKO_DELAY_SECONDS` | `20` | radiko の配信の遅れを補う秒数。頭に前の番組が長く入るなら増やし、本編の頭が欠けるなら減らす(SETUP.md 6章) |
 | `MERGE_BRIDGE_MAX_MINUTES` | `20` | FM で、同じ番組の間に挟まる別番組がこの分数以内なら1本に録る。前半が30分以上の番組だけが対象。`0` でしない |
 | `SHORT_FAIL_RATIO` | `0.5` | 実際の長さが予定のこの割合より短ければ失敗とし、`failed/` に移す。手動で止めたものは対象外 |

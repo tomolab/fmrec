@@ -71,27 +71,34 @@ command -v ffmpeg > /dev/null || err "ffmpeg が見つかりません (PATH=${PA
 
 # --- 認証 (auth1 -> partialkey -> auth2) ---
 AUTHKEY="bcd151073c03b352e1ef2fd66c32209da9ca0afa"
-auth1=$(curl -s -i \
+# 認証は関数にして、録音の途中で接続が切れたときにもやり直せるようにする
+# (しないと古い認証のまま取り直し続け、そこから先が録れない)
+auth_err=""
+do_auth() {
+    local auth1 offset length partialkey
+    auth1=$(curl -s -i \
     -H "X-Radiko-App: pc_html5" \
     -H "X-Radiko-App-Version: 0.0.1" \
     -H "X-Radiko-User: dummy_user" \
     -H "X-Radiko-Device: pc" \
-    "https://radiko.jp/v2/api/auth1") || err "auth1 接続失敗"
+    "https://radiko.jp/v2/api/auth1") || { auth_err="auth1 接続失敗"; return 1; }
 
-token=$(echo "${auth1}" | tr -d '\r' | awk -F': ' 'tolower($1)=="x-radiko-authtoken"{print $2}')
-offset=$(echo "${auth1}" | tr -d '\r' | awk -F': ' 'tolower($1)=="x-radiko-keyoffset"{print $2}')
-length=$(echo "${auth1}" | tr -d '\r' | awk -F': ' 'tolower($1)=="x-radiko-keylength"{print $2}')
-[ -n "${token}" ] && [ -n "${offset}" ] && [ -n "${length}" ] \
-    || err "auth1 応答の解析失敗(仕様変更の可能性)"
+    token=$(echo "${auth1}" | tr -d '\r' | awk -F': ' 'tolower($1)=="x-radiko-authtoken"{print $2}')
+    offset=$(echo "${auth1}" | tr -d '\r' | awk -F': ' 'tolower($1)=="x-radiko-keyoffset"{print $2}')
+    length=$(echo "${auth1}" | tr -d '\r' | awk -F': ' 'tolower($1)=="x-radiko-keylength"{print $2}')
+    [ -n "${token}" ] && [ -n "${offset}" ] && [ -n "${length}" ] \
+    || { auth_err="auth1 応答の解析失敗(仕様変更の可能性)"; return 1; }
 
-partialkey=$(printf '%s' "${AUTHKEY}" | dd bs=1 "skip=${offset}" "count=${length}" 2>/dev/null | base64)
+    partialkey=$(printf '%s' "${AUTHKEY}" | dd bs=1 "skip=${offset}" "count=${length}" 2>/dev/null | base64)
 
-curl -s -o /dev/null \
+    curl -s -o /dev/null \
     -H "X-Radiko-AuthToken: ${token}" \
     -H "X-Radiko-Partialkey: ${partialkey}" \
     -H "X-Radiko-User: dummy_user" \
     -H "X-Radiko-Device: pc" \
-    "https://radiko.jp/v2/api/auth2" || err "auth2 失敗"
+    "https://radiko.jp/v2/api/auth2" || { auth_err="auth2 失敗"; return 1; }
+}
+do_auth || err "${auth_err}"
 
 # --- ライブストリームURLの動的取得 ---
 # timefree="0" areafree="0" の url_template を先頭から採用する
@@ -242,18 +249,35 @@ record_via_chunks() {
     fi
     end_epoch=$(( $(date +%s) + endtime ))
     local -A seen=()
+    local lost_at=0 reauth_fail=0
     local first=1 all_segs total skip i2
     while [ "$(date +%s)" -lt "${end_epoch}" ] \
           && [ "${stop_requested}" -eq 0 ]; do
         playlist=$(curl -s --max-time 10 \
             -H "X-Radiko-AuthToken: ${token}" "${medialist}")
         if ! echo "${playlist}" | head -1 | grep -q "#EXTM3U"; then
-            # セッション失効: マスターを取り直して継続
+            # 接続切れ(認証の期限など)。認証からやり直して、続きを取る
+            if [ "${lost_at}" -eq 0 ]; then
+                lost_at=$(date +%s)
+                echo "$(date '+%F %T') radiko 接続切れ、認証からやり直します [${sid}]" >> "${logfile}"
+            fi
+            if ! do_auth; then
+                reauth_fail=$(( reauth_fail + 1 ))
+                [ $(( reauth_fail % 10 )) -eq 1 ] && \
+                    echo "$(date '+%F %T') radiko 認証のやり直し失敗(${reauth_fail}回目): ${auth_err} [${sid}]" >> "${logfile}"
+                sleep 3
+                continue
+            fi
             master=$(fetch_master "$1")
-            medialist=$(echo "${master}" \
-                | grep -o 'https\?://[^ ]*medialist[^ ]*' | head -1 | tr -d '\r')
+            local nm
+            nm=$(echo "${master}" | grep -o 'https\?://[^ ]*medialist[^ ]*' | head -1 | tr -d '\r')
+            [ -n "${nm}" ] && medialist="${nm}"
             sleep 2
             continue
+        fi
+        if [ "${lost_at}" -ne 0 ]; then
+            echo "$(date '+%F %T') radiko 接続が戻りました($(( $(date +%s) - lost_at ))秒) [${sid}]" >> "${logfile}"
+            lost_at=0; reauth_fail=0
         fi
         if [ "${first}" -eq 1 ]; then
             # ライブエッジ追従: radikoのプレイリストは接続時点で過去60秒前後

@@ -127,6 +127,9 @@ RADIKO_DELAY_SECONDS="20"
 
 # 番組終了後に余分に録る分数
 EXTRA_MINUTES="1"
+# FM だけ、秒で指定する(例 30 で「終わりの30秒後まで」)。書けば FM は EXTRA_MINUTES の代わりにこちらを使う。
+# radiko は EXTRA_MINUTES のまま(配信の遅れがあるため)
+#EXTRA_SECONDS="30"
 
 # キーワードファイルのパス(空ならスクリプトと同じディレクトリの keywords.txt)
 KEYWORD_FILE=""

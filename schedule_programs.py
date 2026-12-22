@@ -924,6 +924,13 @@ def main():
     record_script = conf.get("RECORD_SCRIPT", "")
     lead_sec = int(conf.get("LEAD_SECONDS", "60"))
     extra_min = int(conf.get("EXTRA_MINUTES", "1"))
+    # FM は秒でも指定できる(EXTRA_SECONDS。例 30)。予約は分単位なので切り上げた分で
+    # 取り、録音スクリプトに差(FMREC_END_TRIM_SECONDS)を渡して早く終える
+    fm_extra_min, fm_trim = extra_min, 0
+    _es = conf.get("EXTRA_SECONDS", "").strip()
+    if _es.isdigit():
+        fm_extra_min = -(-int(_es) // 60)
+        fm_trim = fm_extra_min * 60 - int(_es)
     n_tuners = len(conf.get("RADIO_DEVS", "/dev/radio0").split())
     # チューナー種別。省略時は全チューナーがshark(radioSHARK)。
     # 例: TUNER_TYPES="shark shark airspy" → tuner2はSDR(sdr_radio.shで録音)
@@ -1427,7 +1434,7 @@ def main():
         want_fixed = (pin_tuner if pin_tuner is not None else prefer_tuner)
         has_adjacent_next = bool(adj_next) and (
             want_fixed is not None or all(_free_count(x) < 2 for x in adj_next))
-        eff_extra = 0 if has_adjacent_next else extra_min
+        eff_extra = 0 if has_adjacent_next else fm_extra_min
 
         job_start = m["start"] - timedelta(seconds=lead_sec)
         if job_start > now + timedelta(minutes=1):
@@ -1561,6 +1568,9 @@ def main():
         # SDRで録る局に sdr= 指定があれば、局別のデバイス設定として渡す
         if t_type != "shark" and sdr_conf:
             cmd = f"FMREC_SDR_CONF='{sdr_conf}' {cmd}"
+        if eff_extra > 0 and fm_trim > 0:
+            # 終わりの延長を秒で指定しているとき(EXTRA_SECONDS)
+            cmd = f"FMREC_END_TRIM_SECONDS={fm_trim} {cmd}"
         if has_adjacent_next:
             # 次番組へチューナーを引き継ぐ: こちらは定刻より早く録音を
             # 切り上げ(尻が欠ける)、次番組は定刻より遅く始める。

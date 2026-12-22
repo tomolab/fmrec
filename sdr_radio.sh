@@ -150,6 +150,13 @@ echo "title: ${title_strings} / artist: ${artist}"
 echo "file : ${fullfilename}.m4a"
 
 endtime=$(( minutes * 60 ))
+# 予約側が「番組の終わりから○秒後まで」を秒で指定したとき、分単位の録音時間から
+# その差を引く(EXTRA_SECONDS。例: 30秒なら 1分 - 30秒)。録音時間は1分未満にしない
+trim="${FMREC_END_TRIM_SECONDS:-0}"
+case "${trim}" in ''|*[!0-9]*) trim=0 ;; esac
+if [ "${trim}" -gt 0 ] && [ $(( endtime - trim )) -ge 60 ]; then
+    endtime=$(( endtime - trim ))
+fi
 
 # --- 録音開始タイミング(shark_radio.sh と同じ待機ロジック) ---
 pre_roll="${PRE_ROLL_SECONDS:-5}"

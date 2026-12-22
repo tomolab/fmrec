@@ -91,7 +91,8 @@ def build_feed(title, base_url, items, image_url=""):
     parts = [
         '<?xml version="1.0" encoding="UTF-8"?>',
         '<rss version="2.0" '
-        'xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">',
+        'xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd" '
+        'xmlns:fmrec="https://github.com/tomolab/fmrec">',
         '<channel>',
         f'<title>{escape(title)}</title>',
         f'<link>{escape(base_url)}</link>',
@@ -132,8 +133,13 @@ def build_feed(title, base_url, items, image_url=""):
             f'<pubDate>{it["pubdate"]}</pubDate>',
             f'<itunes:duration>{fmt_duration(it["duration"])}'
             '</itunes:duration>',
-            '</item>',
         ]
+        # 同じ回を FM と radiko の両方で録っていれば、もう片方(画面の「再生」タブで選べる。
+        # Podcast アプリは知らない要素として無視する)
+        for a in it.get("alt", []):
+            parts.append(f'<fmrec:alt url="{escape(a["url"])}" guid="{escape(a["guid"])}" '
+                         f'duration="{fmt_duration(a["duration"])}" art="{escape(a.get("art", ""))}"/>')
+        parts.append('</item>')
     parts += ['</channel>', '</rss>']
     return "\n".join(parts)
 
@@ -478,7 +484,40 @@ def main():
     else:
         files_meta = files_meta_all
 
-    def to_item(p, meta):
+    # 同じ回の FM 録音と radiko 録音を結びつける。局が同じで、放送時間が重なり、
+    # 番組名が同じか片方がもう片方の頭と一致するもの(radiko の番組表では
+    # 「〇〇_8時～9時」のように1時間ごとの別番組になっていることがある)。
+    # radiko は分かれて録れることがあるので、FM 1本に radiko 数本が付くこともある
+    def name_parts(p):
+        m = re.match(r"(.*)_([^_]+)_(?:radiko|FM[\d.]+MHz)_", p.stem)
+        return (m.group(1), m.group(2)) if m else (p.stem, "")
+    def same_prog(a, b):
+        return a == b or a.startswith(b + "_") or b.startswith(a + "_")
+    pairs = {}
+    for p, meta in files_meta_all:
+        method, _ = parse_filename(p.name)
+        air = parse_air_datetime(p.name)
+        if method in ("fm", "radiko") and air:
+            end = air + timedelta(seconds=meta.get("duration", 0) or 0)
+            pt, st_ = name_parts(p)
+            pairs.setdefault(st_, []).append((p, meta, method, air, end, pt))
+
+    def alt_of(p):
+        pt0, st0 = name_parts(p)
+        mine = next((x for x in pairs.get(st0, []) if x[0] == p), None)
+        if not mine:
+            return []
+        _, _, k0, s0, e0, _ = mine
+        out = []
+        for q, m, k, s1, e1, pt in pairs[st0]:
+            if q == p or k == k0 or not same_prog(pt0, pt):
+                continue
+            # 開始が同じか、片方の開始がもう片方の放送中に入る
+            if s1 == s0 or s0 <= s1 < e0 or s1 <= s0 < e1:
+                out.append((s1, q, m))
+        return [(q, m) for _, q, m in sorted(out, key=lambda x: x[0])]
+
+    def to_item(p, meta, with_alt=True):
         st = p.stat()
         # pubDate は放送日時(ファイル名)を優先。取れなければ更新時刻。
         air = parse_air_datetime(p.name)
@@ -500,7 +539,7 @@ def main():
         art = p.with_suffix(".jpg")
         art_url = (f"{base_url}/{url_quote(art.name)}"
                    if art.is_file() else "")
-        return {
+        d = {
             "title": meta["title"] or p.stem,
             "url": f"{base_url}/{url_quote(p.name)}",
             "guid": p.name,
@@ -512,6 +551,11 @@ def main():
             "desc": description,
             "art": art_url,
         }
+        if with_alt:
+            alt = [to_item(q, m, False) for q, m in alt_of(p)]
+            if alt:
+                d["alt"] = alt
+        return d
 
     all_items = []
     by_station = {}
@@ -882,7 +926,9 @@ details.howto summary{cursor:pointer;color:var(--primary);font-weight:600}
 #gd-sts .nm{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #gd-sts button.on{border-color:var(--primary);color:var(--primary)}
 #gd-st{display:none}
-#gd-nowbox{display:none;margin:.1em 0 .45em} #gd-nowbox.on{display:block}
+#gd-nowbox{display:none;margin:.1em 0 .45em;gap:.5em;align-items:stretch} #gd-nowbox.on{display:flex}
+#gd-nowrk{background:var(--card);color:var(--listen);border:1px solid var(--listen);border-radius:.5em;
+ font-weight:700;padding:.5em 1em;flex:none}
 #gd-now{background:var(--listen);color:var(--listen-text);border:1px solid var(--listen);border-radius:.5em;
  padding:.45em 1em;font-size:.95em;font-weight:700;max-width:100%;text-align:left;line-height:1.35}
 #gd-now .np{display:block;font-weight:500;font-size:.85em;opacity:.9;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -989,12 +1035,21 @@ body.playing.seeking{padding-bottom:12em}
 #rc .lt{flex:1;min-width:0;line-height:1.4;cursor:pointer}
 #rc .tt{display:block;font-weight:700;overflow-wrap:anywhere}
 #rc .in2{display:block;font-size:.8em;color:var(--muted)}
+#rc .src{display:inline-block;font-size:.85em;font-weight:700;line-height:1.3;padding:0 .45em;margin-right:.45em;
+ border-radius:.3em;border:1px solid;vertical-align:.05em}
+#rc .src.fm{color:var(--listen);border-color:var(--listen)}
+#rc .src.rk{color:var(--primary);border-color:var(--primary)}
 #rc .pg{color:var(--listen);font-weight:600}
 #rc li.done .tt{color:var(--muted);font-weight:600}
 #rc .ds{flex-basis:100%;font-size:.85em;color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere}
 #rc li.playing{background:var(--onair-weak)}
 #rc button{background:var(--listen);color:var(--listen-text);border:1px solid var(--listen);
  padding:.35em .9em;border-radius:.45em;font-size:.88em;font-weight:600;white-space:nowrap}
+#rc .bts{display:flex;flex-direction:column;gap:.35em;flex:none}
+#rc .bts button{width:100%}
+#rc button small.dl{display:block;font-size:.78em;font-weight:500;opacity:.85}
+#rc button.alt{background:var(--card);color:var(--listen)}
+#rc button.alt:disabled{background:var(--line)}
 #rc:empty{display:none}
 #rc-more{display:none;margin:.8em auto} #rc-more.on{display:block}
 button.hear{background:var(--listen);color:var(--listen-text);border:1px solid var(--listen);
@@ -1459,7 +1514,8 @@ LIVE_SECTION = r"""
   }
   document.getElementById('lv-reload').onclick=()=>load();
   // 番組表の「聴く」から: 放送中タブに切り替えて、その局を再生する
-  window.fmrecLivePlay=async function(sid, full){
+  // src: 'radiko' なら radiko で聴く(番組表の「radiko」ボタン)
+  window.fmrecLivePlay=async function(sid, full, src){
     // iPhone はタップの直後でないと再生できないので、先に一度 play() しておく
     audio.play().catch(()=>{});
     // 番組表などから: タブはそのままで、画面下のプレーヤーで再生する
@@ -1467,6 +1523,10 @@ LIVE_SECTION = r"""
     if(full||!S) await load(true);
     const st=S&&S.stations.find(x=>x.sid===sid);
     if(!st){ say('この局は聴けません',true); return; }
+    if(src==='radiko'){
+      if(!st.radiko){ say('この局は radiko で聴けません',true); return; }
+      if(cur&&cur.sid===sid&&cur.src==='radiko'&&!cur.full) return;
+      start(st,false,'radiko'); return; }
     if(cur&&cur.sid===sid&&!full&&!cur.full) return;
     // FM で聴けなければ radiko(録音中の「最初から」は FM の録音だけ)
     if(!full&&!(st.fm&&(st.stream||fmFree(st)))&&st.radiko){ start(st,false,'radiko'); return; }
@@ -1484,7 +1544,7 @@ LIVE_SECTION = r"""
 
 GUIDE_SECTION = """
 <div id="gd-sts" role="tablist" aria-label="局"></div>
-<div id="gd-nowbox"><button id="gd-now" class="listen"></button></div>
+<div id="gd-nowbox"><button id="gd-now" class="listen"></button><button id="gd-nowrk" class="listen2">radiko</button></div>
 <div class="gd-ctl">
 <select id="gd-st"></select><select id="gd-day"></select>
 <label><input type="checkbox" id="gd-past"> 放送済みも表示</label>
@@ -1545,7 +1605,7 @@ GUIDE_SECTION = """
     markSt(true);
   }
   // 選んだ局を、いま聴くボタン。FM か radiko で聴ける局だけ
-  const nowBox=document.getElementById('gd-nowbox'), nowBtn=document.getElementById('gd-now');
+  const nowBox=document.getElementById('gd-nowbox'), nowBtn=document.getElementById('gd-now'), nowRk=document.getElementById('gd-nowrk');
   function drawNow(){
     const sid=selSt.value, can=G&&window.fmrecLivePlay&&((G.fm||[]).indexOf(sid)>=0||(G.radiko||[]).indexOf(sid)>=0);
     nowBox.classList.toggle('on',!!can); if(!can) return;
@@ -1556,6 +1616,8 @@ GUIDE_SECTION = """
     nowBtn.innerHTML=''; nowBtn.appendChild(document.createTextNode('▶︎ '+nm+' をいま聴く'));
     if(g) nowBtn.appendChild(el('span','np',g.title));
     nowBtn.onclick=()=>window.fmrecLivePlay(sid);
+    const both=(G.fm||[]).indexOf(sid)>=0&&(G.radiko||[]).indexOf(sid)>=0;
+    nowRk.style.display=both?'':'none'; nowRk.onclick=()=>window.fmrecLivePlay(sid,false,'radiko');
   }
   function markSt(scroll){
     drawNow();
@@ -1610,9 +1672,12 @@ GUIDE_SECTION = """
       const btn=(label,cls,fn,dis,tip)=>{ const b=el('button',cls,label); b.onclick=fn;
         if(dis){ b.disabled=true; } if(tip) b.title=tip; ta.appendChild(b); };
       const canListen=window.fmrecLivePlay&&((G.fm||[]).indexOf(g.sid)>=0||(G.radiko||[]).indexOf(g.sid)>=0);
+      // FM と radiko の両方で聴ける局は「radiko」ボタンも出す
+      const canRk=window.fmrecLivePlay&&(G.fm||[]).indexOf(g.sid)>=0&&(G.radiko||[]).indexOf(g.sid)>=0;
       if(rec.length){
         // 録音中でも聴ける(FM は録音の音、radiko は radiko から)。FM の録音は頭からも聴ける
         if(canListen) btn('▶︎ 聴く','listen',()=>window.fmrecLivePlay(g.sid));
+        if(canRk) btn('radiko','listen2',()=>window.fmrecLivePlay(g.sid,false,'radiko'));
         if((G.full||[]).indexOf(g.sid)>=0) btn('最初から','listen2',()=>window.fmrecLivePlay(g.sid,true));
         if(canListen) ta.appendChild(el('br'));
         btn('録音停止','cancel',()=>{ if(confirm('「'+g.title+'」の録音('+rec.join(' と ')+
@@ -1620,6 +1685,7 @@ GUIDE_SECTION = """
       }else if(g.onair&&canListen){
         // 放送中: 空いているチューナーで聴ける(録音・取消のボタンも並べる)
         btn('▶︎ 聴く','listen',()=>window.fmrecLivePlay(g.sid));
+        if(canRk) btn('radiko','listen2',()=>window.fmrecLivePlay(g.sid,false,'radiko'));
         if(g.skipped) btn('取消を戻す','undo',()=>act('clear',g));
         else if(g.booked.length||g.manual) btn('取消','cancel',()=>{ if(confirm('「'+g.title+'」('+dayLabel(g.day)+' '+hm(g.start)+
           ')の録音を取り消しますか?\\nキーワードはそのまま残ります。')) act('skip',g); });
@@ -1714,9 +1780,9 @@ REC_SECTION = r"""
   const WD='日月火水木金土';
   function two(n){ return ('0'+n).slice(-2); }
   function parse(xml){
-    const ns='http://www.itunes.com/dtds/podcast-1.0.dtd';
+    const ns='http://www.itunes.com/dtds/podcast-1.0.dtd', FNS='https://github.com/tomolab/fmrec';
     const a=xml.indexOf('<item>'), b=xml.lastIndexOf('</item>'); if(a<0||b<0) return [];
-    const doc=new DOMParser().parseFromString('<r xmlns:itunes="'+ns+'">'+xml.slice(a,b+7)+'</r>','application/xml');
+    const doc=new DOMParser().parseFromString('<r xmlns:itunes="'+ns+'" xmlns:fmrec="'+FNS+'">'+xml.slice(a,b+7)+'</r>','application/xml');
     if(doc.querySelector('parsererror')) throw new Error('フィードを読めません(作り直している途中かもしれません)');
     return [...doc.getElementsByTagName('item')].map(x=>{
       const t=n=>{ const e=x.getElementsByTagName(n)[0]; return e?e.textContent:''; };
@@ -1731,6 +1797,11 @@ REC_SECTION = r"""
         title:t('title').replace(/\s*\d{4}年\d{2}月\d{2}日(\([^)]*\))?(\d{2}時\d{2}分)?\s*$/,'')||t('title'),
         st:v('subtitle'), pfm:v('author'), img:local(i('image')&&i('image').getAttribute('href')),
         how:/_radiko_/.test(id)?'radiko':/_FM[\d.]+MHz_/.test(id)?'FM':'', desc:ta.value};
+      // 同じ回のもう片方の録音(フィードの fmrec:alt)
+      it.alts=[...x.getElementsByTagNameNS(FNS,'alt')].map(a=>{ const g=a.getAttribute('guid')||'';
+        return {id:g, url:local(a.getAttribute('url')), when:it.when, dur:a.getAttribute('duration')||'', title:it.title,
+          st:it.st, pfm:it.pfm, img:local(a.getAttribute('art'))||it.img, desc:it.desc,
+          how:/_radiko_/.test(g)?'radiko':/_FM[\d.]+MHz_/.test(g)?'FM':''}; }).filter(a=>a.url&&a.how&&a.how!==it.how);
       it.key=norm([it.title,it.st,it.pfm,it.when,it.how].join(' '));
       return it; }).filter(it=>it.url);
   }
@@ -1761,36 +1832,75 @@ REC_SECTION = r"""
     return loading; }
   function hms(s){ const h=Math.floor(s/3600), m=Math.floor(s/60)%60; return h?h+'時間'+(m?m+'分':''):Math.max(1,m)+'分'; }
   function durSec(d){ return d.split(':').reduce((a,x)=>a*60+(+x||0),0); }
-  function prog(li,it){ const p=window.fmrecPos&&window.fmrecPos(it.id), e=li.querySelector('.pg');
-    const on=window.fmrecFileNow&&window.fmrecFileNow()===it.id, done=!!(p&&p[0]<0);
-    li.classList.toggle('playing',!!on); li.classList.toggle('done',done);
-    e.textContent=done?' / 聴きました':p&&p[0]>10?' / 残り'+hms(p[1]-p[0]):'';
-    const b=li.querySelector('button'); b.disabled=!!on;
-    b.textContent=on?'再生中':p&&p[0]>10?'▶︎ 続き':'▶︎ 聴く'; }
+  // 同じ回を FM と radiko の両方で録っていたら、1行にまとめて、どちらを聴くか選べるようにする
+  // (番組名と、ファイル名の放送日時が同じもの)
+  function group(xs){
+    // フィードの項目(lead)と、その fmrec:alt をつなぎ、つながったものを1行にする。
+    // radiko の分割が別々の項目として載っていても、FM を介して同じ行になる
+    const stamp=id=>(id.match(/\d{4}年\d{2}月\d{2}日\([^)]*\)\d{2}時\d{2}分/)||[''])[0];
+    const par={}, byId={}, order=[], m={};
+    const f=i=>{ while(par[i]!==i){ par[i]=par[par[i]]; i=par[i]; } return i; };
+    const u=(a,b)=>{ a=f(a); b=f(b); if(a!==b) par[b]=a; };
+    const reg=(it,lead)=>{ if(!(it.id in par)) par[it.id]=it.id; if(lead||!byId[it.id]) byId[it.id]=it; };
+    xs.forEach(it=>{
+      reg(it,true); order.push(it.id);
+      const t=stamp(it.id), k=t&&it.how?norm(it.title)+'|'+t+'|'+it.how:'';
+      (it.alts||[]).forEach(a=>{ reg(a,false); u(it.id,a.id); });
+      // 同じ録音が別の項目として重なって載っている場合(重複除去なし)もまとめる
+      const k2=t?norm(it.title)+'|'+t:''; if(k2){ if(m[k2]) u(m[k2],it.id); else m[k2]=it.id; } });
+    const rows={}, out=[];
+    order.forEach(id=>{ const r=f(id); if(!rows[r]){ rows[r]=[]; out.push(rows[r]); } });
+    Object.keys(par).forEach(id=>{ const r=f(id); if(rows[r]) rows[r].push(byId[id]); });
+    // FM を先に。radiko の分割は放送順
+    const tm=id=>stamp(id).replace(/\([^)]*\)/,'');
+    out.forEach(g=>g.sort((a,b)=>(a.how==='FM'?0:1)-(b.how==='FM'?0:1)||(tm(a.id)<tm(b.id)?-1:tm(a.id)>tm(b.id)?1:0)));
+    return out; }
+  function prog(li){
+    const g=li._g, e=li.querySelector('.pg'); let on=false, done=false, txt='';
+    li.querySelectorAll('button.pl').forEach(b=>{ const it=b._it;
+      const p=window.fmrecPos&&window.fmrecPos(it.id), o=window.fmrecFileNow&&window.fmrecFileNow()===it.id;
+      const d=!!(p&&p[0]<0), c=!!(p&&p[0]>10);
+      const same=g.filter(x=>x.how===it.how), w=g.length>1?' '+it.how+(same.length>1?' '+(same.indexOf(it)+1):''):'';
+      if(o||(!txt&&(d||c))) txt=(g.length>1?' /'+w+': ':' / ')+(d?'聴きました':c?'残り'+hms(p[1]-p[0]):'再生中');
+      if(o) on=true; if(d) done=true;
+      b.disabled=o; b.textContent=g.length>1?(o?'再生中'+w:(c?'▶︎ 続き':'▶︎')+w):(o?'再生中':c?'▶︎ 続き':'▶︎ 聴く');
+      if(g.length>1) b.appendChild(el('small','dl',hms(durSec(it.dur)))); });
+    li.classList.toggle('playing',on); li.classList.toggle('done',done&&!on);
+    e.textContent=/再生中$/.test(txt)?'':txt; }
   function draw(){
     const ws=norm(q.value).split(/\s+/).filter(w=>w);
-    const hit=ws.length?items.filter(it=>ws.every(w=>it.key.indexOf(w)>=0)):items;
+    const hit=group(ws.length?items.filter(it=>ws.every(w=>it.key.indexOf(w)>=0)):items);
     list.innerHTML='';
-    hit.slice(0,shown).forEach(it=>{
-      const li=el('li'); li._it=it;
+    hit.slice(0,shown).forEach(g=>{
+      const it=g[0], li=el('li'); li._g=g;
       if(it.img){ const im=el('img'); im.alt=''; im.loading='lazy'; im.src=it.img;
         im.onerror=()=>im.replaceWith(el('span','noimg')); li.appendChild(im); }
       else li.appendChild(el('span','noimg'));
       const lt=el('div','lt'); lt.appendChild(el('span','tt',it.title));
-      lt.appendChild(el('span','in2',it.st+(it.how?'('+it.how+')':'')+(it.pfm?' / '+it.pfm:'')));
-      const s=el('span','in2',it.when+' / '+hms(durSec(it.dur))); s.appendChild(el('span','pg')); lt.appendChild(s);
+      // FM 録音か radiko 録音かを、局名の前の札で示す
+      const i1=el('span','in2');
+      g.map(x=>x.how).filter((v,i,a)=>v&&a.indexOf(v)===i).forEach(h=>{
+        const nn=g.filter(x=>x.how===h).length;
+        i1.appendChild(el('span','src '+(h==='radiko'?'rk':'fm'),h+'録音'+(nn>1?'('+nn+'分割)':''))); });
+      i1.appendChild(document.createTextNode(it.st+(it.pfm?' / '+it.pfm:''))); lt.appendChild(i1);
+      // FM と radiko の両方あるときは、長さはそれぞれのボタンの中に出す
+      const s=el('span','in2',it.when+(g.length>1?'':' / '+hms(durSec(it.dur))));
+      s.appendChild(el('span','pg')); lt.appendChild(s);
       lt.onclick=()=>{ const o=li.querySelector('.ds'); if(o){ o.remove(); return; }
         li.appendChild(el('div','ds',it.desc||'説明はありません')); };
       li.appendChild(lt);
-      const b=el('button'); b.onclick=()=>window.fmrecFilePlay({id:it.id,url:it.url,title:it.title,
-        sub:[it.st,it.when].filter(x=>x).join(' / '),img:it.img});
-      li.appendChild(b); list.appendChild(li); prog(li,it); });
+      const bs=el('div','bts');
+      g.forEach((x,i)=>{ const b=el('button','pl'+(i?' alt':'')); b._it=x;
+        b.onclick=()=>window.fmrecFilePlay({id:x.id,url:x.url,title:x.title,
+          sub:[x.st+(x.how?'('+x.how+'録音)':''),x.when].filter(v=>v).join(' / '),img:x.img||it.img});
+        bs.appendChild(b); });
+      li.appendChild(bs); list.appendChild(li); prog(li); });
     more.classList.toggle('on',hit.length>shown||!whole);
     if(!hit.length&&whole) say(ws.length?'見つかりません':'録音がありません');
     else if(ws.length&&whole) say(hit.length+'件見つかりました');
     else if(!msg.classList.contains('err')) say('');
   }
-  window.fmrecRecMark=()=>[...list.children].forEach(li=>prog(li,li._it));
+  window.fmrecRecMark=()=>[...list.children].forEach(li=>prog(li));
   more.onclick=()=>{ needAll().then(()=>{ shown+=PAGE; draw(); }).catch(()=>{}); };
   let tm=null;
   q.oninput=()=>{ clearTimeout(tm); tm=setTimeout(()=>{ shown=PAGE;
