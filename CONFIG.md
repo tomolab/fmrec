@@ -103,6 +103,7 @@
 | `RADIKO_TF_SCRIPT` | 外部ツール `rec_radiko_ts.sh` のパス(タイムフリー本体) |
 | `RADIKO_METHOD` | `live`=放送をリアルタイム録音(既定)/`timefree`=常に放送後に取得 |
 | `RADIKO_RECORD` | `yes`(既定)/`no`=radiko では録らず、「radiko」で聴くボタンも出さない。番組表は radiko から取る。残っている radiko の予約は、始まる直前にやめる(取り直しは不要)。変えたら `./schedule_programs.py` を一度実行する |
+| `RADIKO_GUIDE` | `yes`(既定)/`no`=radiko の番組表を取りに行かず、自前の時間割だけで予約する。`RADIKO_RECORD="no"` と合わせると radiko なしで動く |
 | `RADIKO_MAIL` / `RADIKO_PASSWORD` | ラジコプレミアム(エリアフリー)を使う場合のみ |
 
 役割の整理:

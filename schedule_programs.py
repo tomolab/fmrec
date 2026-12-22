@@ -24,6 +24,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from xml.etree import ElementTree
 
+import timetable as tt
+
 BASE_DIR = Path(__file__).resolve().parent
 CONF_PATH = Path(os.environ.get("FMREC_CONF", BASE_DIR / "fmrec.conf"))
 STATIONS_PATH = Path(
@@ -959,6 +961,39 @@ def save_radiko_only(matches, entries, stations, now):
     return out
 
 
+def booked_share(m, entries):
+    """番組 m の時間のうち、同じ局の予約 entries がもう入っている割合(0〜1)"""
+    got = 0
+    for e in entries:
+        pid = e["prog_id"].split("#")[0]
+        if (pid.rsplit("_", 1)[0] == m["sid"] and pid != m["prog_id"]
+                and str(e["tuner"]).isdigit()):
+            got += max((min(e["end"], m["end"]) - max(e["start"], m["start"])
+                        ).total_seconds(), 0)
+    return got / max((m["end"] - m["start"]).total_seconds(), 1)
+
+
+def fm_recordings(out_dir, now, weeks=4):
+    """直近の FM の録音 [(番組名, 局名, 放送日時, 秒)]。時間割の手がかりに使う"""
+    out = []
+    for p in Path(out_dir or ".").glob("*MHz_*.m4a"):
+        m = re.match(r"(.*)_([^_]+)_FM[\d.]+MHz_(\d{4})年(\d\d)月(\d\d)日"
+                     r"(?:\([^)]*\))?(\d\d)時(\d\d)分", p.name)
+        if not m or p.name.startswith("."):
+            continue
+        try:
+            air = datetime(*map(int, m.groups()[2:]))
+            if now - air > timedelta(weeks=weeks):
+                continue
+            r = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
+                                "format=duration", "-of", "csv=p=0", str(p)],
+                               capture_output=True, text=True, timeout=20)
+            out.append((m.group(1), m.group(2), air, float(r.stdout or 0)))
+        except (ValueError, OSError, subprocess.TimeoutExpired):
+            continue
+    return out
+
+
 def main():
     # --retry <文字列>: 該当番組を台帳から消して録り直す
     if "--retry" in sys.argv:
@@ -972,10 +1007,17 @@ def main():
     conf = load_conf(CONF_PATH)
     stations = load_stations(STATIONS_PATH)
 
-    area = conf.get("AREA", "")
+    # RADIKO_GUIDE="no": radiko の番組表を使わず、自前の時間割だけで予約する
+    use_guide = conf.get("RADIKO_GUIDE", "yes").strip().lower() != "no"
+    area = conf.get("AREA", "") if use_guide else "JP13"
     if area.lower() in ("", "auto"):
-        area = detect_area()
-        print(f"エリア自動判定: {area}")
+        try:
+            area = detect_area()
+            print(f"エリア自動判定: {area}")
+        except SystemExit:
+            # radiko につながらなくても、時間割での予約は続ける
+            print("注意: エリアを判定できないため、番組表は取りません")
+            use_guide, area = None, "JP13"
     if not re.fullmatch(r"JP([1-9]|[1-3][0-9]|4[0-7])", area):
         die(f"AREA の指定が不正です: {area!r}\n"
             f"fmrec.conf に AREA=\"JP13\" のように都道府県コード"
@@ -1104,6 +1146,7 @@ def main():
     guide_progs = []   # index.html の番組表用
     matches = []
     fetched_dates = set()
+    guide_sids = set()   # 今回の番組表に番組があった局
     registered_ids = {e["prog_id"] for e in entries}
     # 深夜(0〜5時)に実行した場合、いま放送中の番組は radiko の番組表では
     # 「前日」に属する(番組表の1日は5:00〜翌5:00)。前日分も取得して
@@ -1111,20 +1154,71 @@ def main():
     offsets = list(range(guide_days))
     if now.hour < 5:
         offsets = [-1] + offsets
+    old_cache = {}
+    try:
+        old_cache = json.loads(GUIDE_CACHE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    auto = tt.load_auto()
+    source = {}          # 日 -> radiko / old(前に取った番組表)/ weekly(時間割)
+    radiko_dates = set()
+    n_fail, recs = 0, None
     for offset in offsets:
         date_str = (now + timedelta(days=offset)).strftime("%Y%m%d")
+        root, extra_add = None, set()
         try:
+            if not use_guide or n_fail >= 2:
+                raise LookupError   # 続けて2日取れなければ、今回はもう頼まない
             root = fetch_guide(area, date_str)
+            sids = {st.get("id") for st in root.iter("station")
+                    if st.find(".//prog") is not None} & set(stations)
+            if not sids:
+                # 空の番組表を信じると、予約を全部取り消してしまう
+                raise RuntimeError("番組表に登録局の番組が1つもありません")
+            source[date_str] = "radiko"
+            radiko_dates.add(date_str)
+            n_fail = 0
         except Exception as e:
-            print(f"番組表取得失敗 ({date_str}): {e}")
-            continue
-        fetched_dates.add(date_str)
+            if not isinstance(e, LookupError):
+                print(f"番組表取得失敗 ({date_str}): {e}")
+                n_fail += 1
+            root = None
+            # (1) 前に取った番組表のその日の分
+            if old_cache.get("source", {}).get(date_str) != "weekly":
+                root = tt.cache_root(date_str, old_cache.get("programs", []))
+            if root is not None:
+                source[date_str] = "old"
+            else:
+                # (2) いつもの時間割。覚えていなければ FM の録音から作る
+                wd = (now + timedelta(days=offset)).weekday()
+                if recs is None and wd not in {
+                        datetime.strptime(d, "%Y%m%d").weekday()
+                        for d in auto.get("days", {})}:
+                    recs = tt.from_recordings(
+                        fm_recordings(output_dir, now), stations, now)
+                root, extra_add = tt.build_root(date_str, stations, auto, recs)
+                source[date_str] = "weekly"
+            sids = {st.get("id") for st in root.iter("station")
+                    if st.find(".//prog") is not None} & set(stations)
+        if source[date_str] != "weekly":
+            # 取り消しの判断に使ってよいのは、本物の番組表だけ
+            fetched_dates.add(date_str)
+            guide_sids |= sids
         day_matches = collect_matches(root, stations, keywords,
                                       global_nots, now=now,
                                       registered=registered_ids,
                                       output_dir=output_dir,
-                                      manual_add=manual_add,
+                                      manual_add=set(manual_add) | extra_add,
                                       manual_skip=manual_skip)
+        if source[date_str] == "weekly":
+            # 本物の番組表で入れた予約が同じ時間にあれば、そちらを残す
+            # (時間割で入れた予約どうしは比べない)
+            own = {f"{st.get('id')}_{p.get('ft')}"
+                   for st in root.iter("station") for p in st.iter("prog")}
+            others = [e for e in entries
+                      if e["prog_id"].split("#")[0] not in own]
+            day_matches = [m for m in day_matches
+                           if m["end"] > now and booked_share(m, others) < 0.5]
         matches.extend(day_matches)
         # 番組表に「なぜ予約されたか」を出すため、番組ごとの理由を控える
         why_map = {m["prog_id"]: m.get("reason") for m in day_matches}
@@ -1156,13 +1250,81 @@ def main():
                     "url": (prog.findtext("url", "") or "").strip(),
                     "img": (prog.findtext("img", "") or "").strip(),
                 })
+    # --- 手で決めた枠(timetable.txt)。番組表の有無に関係なく録る ---
+    slots, bad_lines = tt.load_lines(stations)
+    for i, line, err in bad_lines:
+        print(f"警告: timetable.txt の{i}行目は使えません({err}): {line}")
+    slot_pids = set()
+    for x in slots:
+        for st_dt, en_dt in tt.occurrences(x, now.date(), guide_days):
+            pid = f"{x['sid']}_{st_dt.strftime(TIME_FMT)}"
+            if en_dt <= now or pid in manual_skip or pid in slot_pids:
+                continue
+            day = (st_dt - timedelta(hours=5)).strftime("%Y%m%d")
+            m = {"prog_id": pid, "sid": x["sid"], "title": x["title"],
+                 "pfm": x["pfm"], "desc": "", "img": "",
+                 "start": st_dt, "end": en_dt, "priority": -1,
+                 "reason": {"where": "時間割で指定"}, "ts_ng": False}
+            # キーワードなどで、もう録ることになっていれば何もしない
+            if any(o["prog_id"] == pid for o in matches):
+                continue
+            share = booked_share(m, [dict(o, tuner="0") for o in matches])
+            if day not in fetched_dates:
+                share = max(share, booked_share(m, entries))
+            if share >= 0.5:
+                continue
+            slot_pids.add(pid)
+            matches.append(m)
+            if not any(g["sid"] == x["sid"]
+                       and g["start"] < en_dt.strftime(TIME_FMT)
+                       and g["end"] > st_dt.strftime(TIME_FMT)
+                       for g in guide_progs):
+                guide_progs.append({
+                    "pid": pid, "sid": x["sid"], "day": day, "title": x["title"],
+                    "pfm": x["pfm"], "start": st_dt.strftime(TIME_FMT),
+                    "end": en_dt.strftime(TIME_FMT), "ts_ng": False,
+                    "kw": x["title"], "why": m["reason"], "desc": "",
+                    "url": "", "img": "", "slot": True})
+    prev_slots = set(auto.get("slots", []))
+    # いつもの時間割を覚える(次に番組表が取れなくなったときのため)
+    try:
+        have = set(auto.get("days", {}))
+        tt.learn(auto, [g for g in guide_progs if not g.get("slot")],
+                 radiko_dates | {d for d, v in source.items()
+                                 if v == "old" and d not in have})
+        auto["slots"] = sorted(slot_pids)
+        tt.save_auto(auto)
+    except Exception as e:
+        print(f"注意: 時間割の保存に失敗: {e}", file=sys.stderr)
+
     # index.html の番組表用に、取得した番組表を保存(壊れても予約には影響しない)
     try:
         uniq_g = {}
         for g in guide_progs:
             uniq_g.setdefault(g["pid"], g)
+        # 取れなかった日(と局)は、前に取った番組表を残す。空で上書きすると、
+        # radiko から取れなくなったときに頼るものが無くなる
+        got = {(g["day"], g["sid"]) for g in guide_progs}
+        keep_from = (now - timedelta(days=1)).strftime("%Y%m%d")
+        old = old_cache
+        for g in old.get("programs", []):
+            if (g.get("day", "") >= keep_from and g.get("sid") in stations
+                    and (g["day"], g["sid"]) not in got
+                    and source.get(g["day"]) != "weekly"
+                    and not g.get("slot")
+                    and g["pid"] not in uniq_g):
+                uniq_g[g["pid"]] = g
+        if use_guide is not False and not radiko_dates:
+            n_old = sum(v == "old" for v in source.values())
+            print(f"注意: radiko から番組表を取れません。前に取った番組表"
+                  f"({n_old}日分)と、いつもの時間割({len(source) - n_old}日分)"
+                  f"で予約します")
         cache = {
-            "generated": now.strftime(TIME_FMT),
+            "generated": (now.strftime(TIME_FMT) if radiko_dates
+                          else old.get("generated", "")),
+            "source": source,
+            # radiko から取れているか(使わない設定なら None)
+            "guide_ok": None if use_guide is False else bool(radiko_dates),
             "stations": [{"sid": sid, "name": stations[sid][1]}
                          for sid in stations],
             "programs": sorted(uniq_g.values(),
@@ -1184,8 +1346,8 @@ def main():
     # --- 同期(1): 古い記録を台帳から削除 ---
     # 番組表の取得窓(今日以降)にある番組の記録は、放送・取得済みでも残す。
     # 消してしまうと同じ番組のradikoタイムフリー取得が毎回再予約されるため。
-    window_min = min(fetched_dates) if fetched_dates else "00000000"
-    if fetched_dates:
+    window_min = min(source) if source else "00000000"
+    if source:
         prune_manual(window_min)
     entries = [
         e for e in entries
@@ -1207,6 +1369,14 @@ def main():
             and e["start"] > now
             and (e_date in fetched_dates or base_id in guide_pids)
             and base_id not in matched_ids
+            # 局ごと番組表から消えたときは、取り消さずに残す
+            and base_id.rsplit("_", 1)[0] in guide_sids
+        ) or (
+            # 時間割から消した枠と、この回だけの「取消」は、番組表の有無に
+            # 関係なく取り消す
+            e["at_job"] and e["start"] > now
+            and base_id not in matched_ids
+            and (base_id in prev_slots or base_id in manual_skip)
         )
         if cancellable:
             subprocess.run(["atrm", e["at_job"]],

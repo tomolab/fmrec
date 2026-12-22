@@ -180,6 +180,9 @@ RADIKO_METHOD="live"
 # radiko を録音・再生に使わないなら "no"(FM だけになり、「radiko」ボタンも消える)。
 # 番組表は "no" でも radiko から取る
 #RADIKO_RECORD="yes"
+# radiko の番組表も使わないなら "no"。自前の時間割(timetable.txt と、覚えておいた
+# いつもの番組)だけで予約する
+#RADIKO_GUIDE="yes"
 
 # ラジコプレミアム(エリアフリー)を使う場合のみ設定
 # (タイムフリー取得で有効。ライブ録音は自エリアのみ)

@@ -940,6 +940,17 @@ details.howto summary{cursor:pointer;color:var(--primary);font-weight:600}
 #rk-pause ul{margin:.3em 0 0;padding-left:1.2em}
 #st-out.warn{background:var(--danger-weak);border:2px solid var(--danger)}
 
+/* 時間割 */
+#tt-list{margin:.4em 0} #tt-list li{display:flex;align-items:center;gap:.6em}
+#tt-list .tx{flex:1;min-width:0;overflow-wrap:anywhere} #tt-list .tx b{display:block} #tt-list small{color:var(--muted);display:block}
+#tt-form{background:var(--card);border:1px solid var(--line);border-radius:.5em;padding:.7em .8em}
+#tt-form .r{display:flex;flex-wrap:wrap;gap:.4em;align-items:center;margin:.35em 0}
+#tt-form input,#tt-form select{font-size:16px;padding:.35em .4em;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:.4em;max-width:100%}
+#tt-form input[type=text]{flex:1;min-width:9em}
+#tt-form .d{background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:.4em;padding:.4em 0;width:2.4em;font-weight:600}
+#tt-form .d.on{background:var(--primary);color:#fff;border-color:var(--primary)}
+.tt-del{background:var(--card);color:var(--danger);border:1px solid var(--danger);border-radius:.4em;padding:.3em .8em;font-weight:600;white-space:nowrap}
+
 /* キーワード */
 #kw-box textarea{width:100%;font:.95em/1.55 ui-monospace,Menlo,monospace;padding:.6em;
  background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:.5em}
@@ -1577,6 +1588,66 @@ LIVE_SECTION = r"""
 """
 
 
+# 「キーワード」タブの下の、時間割で録る枠(timetable.txt)
+TIMETABLE_SECTION = r"""<h2>時間割で録る</h2>
+<p class="hint">曜日(または日付)・時間帯・局を決めて録ります。番組表が無くても、いつも録ります。同じ時間にキーワードで録る番組があれば、そちらを使います。</p>
+<ul id="tt-list"></ul>
+<div id="tt-form">
+<div class="r"><select id="tt-kind" aria-label="くり返し"><option value="w">毎週</option><option value="d">1回だけ</option></select>
+<span id="tt-days"></span><input type="date" id="tt-date" aria-label="日付" style="display:none"></div>
+<div class="r"><input type="time" id="tt-s" aria-label="開始"> 〜 <input type="time" id="tt-e" aria-label="終了"><select id="tt-st" aria-label="局"></select></div>
+<div class="r"><input type="text" id="tt-name" list="tt-progs" placeholder="番組名(今ある番組は候補から選べます)" autocomplete="off"><datalist id="tt-progs">@@PROGS@@</datalist></div>
+<div class="r"><input type="text" id="tt-pfm" placeholder="出演者(空でもかまいません)" autocomplete="off"></div>
+<div id="tt-feeds" class="hint"></div>
+<div class="r btns"><button id="tt-add">この枠を足す</button><span id="tt-hint" class="hint"></span></div>
+</div>
+<div id="tt-msg" class="msg"></div>
+<script>(()=>{
+  const $=i=>document.getElementById('tt-'+i), WD='月火水木金土日', msg=$('msg'); let busy=false, loaded=false;
+  const el=(n,c,t)=>{ const e=document.createElement(n); if(c) e.className=c; if(t!==undefined) e.textContent=t; return e; };
+  const say=(t,err)=>{ msg.textContent=t; msg.className='msg '+(err?'err':'ok'); };
+  const nx=x=>{ const d=new Date(+x.slice(0,4),+x.slice(4,6)-1,+x.slice(6,8)); return (d.getMonth()+1)+'/'+d.getDate()+'('+'日月火水木金土'[d.getDay()]+') '+x.slice(8,10)+':'+x.slice(10,12); };
+  [...WD].forEach(c=>{ const b=el('button','d',c); b.type='button'; b.onclick=()=>{ b.classList.toggle('on'); hint(); }; $('days').append(b,' '); });
+  const days=()=>[...$('days').querySelectorAll('.on')].map(b=>b.textContent).join('');
+  // 午前0時〜4時台は「その日の深夜」と取り違えやすいので、いつ始まるかを文で示す
+  function hint(){ const s=$('s').value, e=$('e').value, w=$('kind').value==='w', d=days(); let t='';
+    if(s&&(w?d:$('date').value)){ if(+s.slice(0,2)<5&&w) t=[...d].map(c=>WD[(WD.indexOf(c)+6)%7]+'曜の深夜').join('・')+'('+[...d].join('・')+'曜の午前'+(+s.slice(0,2))+'時台)に始まります';
+      else if(e&&e<=s) t='日をまたいで、翌日の'+e+'に終わります'; } $('hint').textContent=t; }
+  ['s','e','date'].forEach(i=>$(i).onchange=hint);
+  $('kind').onchange=()=>{ const w=$('kind').value==='w'; $('days').style.display=w?'':'none'; $('date').style.display=w?'none':''; hint(); };
+  function draw(d){ const u=$('list'); u.textContent='';
+    if(!d.slots.length&&!d.bad.length) u.append(el('li','','まだありません'));
+    d.slots.forEach(x=>{ const l=el('li'), t=el('div','tx'); t.append(el('b','',x.title));
+      t.append(el('small','',(x.once?'':'毎週 ')+(x.when==='毎日'?'毎日':x.when)+' '+x.span+' '+x.station+(x.pfm?' / '+x.pfm:'')));
+      t.append(el('small','',x.next?'次回 '+nx(x.next):'終わりました'));
+      const b=el('button','tt-del','消す'); b.onclick=()=>{ if(confirm('「'+x.title+'」の枠を消しますか?(録音したものは残ります)')) send('del',x.line); }; l.append(t,b); u.append(l); });
+    d.bad.forEach(x=>{ const l=el('li'), t=el('div','tx'); t.append(el('b','','使えない行: '+x.line),el('small','',x.error)); const b=el('button','tt-del','消す'); b.onclick=()=>send('del',x.line); l.append(t,b); u.append(l); });
+    const st=$('st'), v=st.value; st.textContent=''; d.stations.filter(x=>x.fm).concat(d.stations.filter(x=>!x.fm)).forEach(x=>{ const o=el('option','',x.name+(x.fm?'':'(radiko のみ)')); o.value=x.sid; st.append(o); }); if(v) st.value=v; }
+  async function load(){ try{ const r=await fetch('api/timetable',{credentials:'include',cache:'no-store'}), d=await r.json(); if(!r.ok) throw new Error(d.error||'HTTP '+r.status); draw(d); loaded=true; }catch(e){ say('時間割を読めません: '+e.message,true); } }
+  async function send(op,line){ if(busy) return false; busy=true; $('add').disabled=true; say('予約を更新中…(数十秒かかります)');
+    try{ const r=await fetch('api/timetable',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:op,line:line})}), d=await r.json();
+      if(r.status===400){ say(d.error,true); return false; }
+      await load(); const ng=(d.output||'').split('\n').filter(x=>/^警告: 全チューナー/.test(x)&&op==='add');
+      if(!r.ok||d.ok===false) say('時間割は変えましたが、予約の更新に失敗しました: '+(d.error||'予約状況タブを見てください'),true);
+      else say((op==='add'?'足しました。':'消しました。')+(ng.length?'ただし受信機の空きがない回があります(上の知らせを見てください)':''),!!ng.length);
+      if(window.fmrecReloadStatus) window.fmrecReloadStatus(); return true;
+    }catch(e){ say('失敗しました: '+e.message,true); return false; } finally{ busy=false; $('add').disabled=false; } }
+  const clean=s=>s.replace(/[#\s]+/g,' ').trim();
+  const line=()=>{ const w=$('kind').value==='w', wh=w?days():$('date').value, p=clean($('pfm').value);
+    return (wh||'毎日')+' '+($('s').value||'00:00')+'-'+($('e').value||'00:30')+' '+$('st').value+' '+clean($('name').value)+(p?' / '+p:''); };
+  // どのフィードに入るかを、足す前に見せる
+  let tm=null, no=0;
+  const feeds=()=>{ clearTimeout(tm); const f=$('feeds'), me=++no; if(!clean($('name').value)||!$('st').value){ f.textContent=''; return; }
+    tm=setTimeout(async()=>{ try{ const r=await fetch('api/timetable',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'check',line:line()})}), d=await r.json();
+      if(me!==no) return; if(!r.ok){ f.textContent=''; return; }
+      f.textContent='入るフィード: '; f.append(el('b','',d.program),'(番組別'+(d.new?'・新しいフィードができます':'')+')'); d.keywords.forEach(k=>f.append('、',el('b','',k),'(キーワード別)')); }catch(e){ if(me===no) f.textContent=''; } },400); };
+  ['name','pfm'].forEach(i=>$(i).addEventListener('input',feeds)); ['st','s','date','kind'].forEach(i=>$(i).addEventListener('change',feeds));
+  $('add').onclick=async()=>{ const w=$('kind').value==='w', wh=w?days():$('date').value, s=$('s').value, e=$('e').value, n=clean($('name').value);
+    if(!wh) return say(w?'曜日を選んでください':'日付を選んでください',true); if(!s||!e) return say('開始と終了の時刻を入れてください',true); if(!n) return say('番組名を入れてください',true);
+    if(await send('add',line())){ $('name').value=''; $('pfm').value=''; $('feeds').textContent=''; } };
+  const tab=()=>{ if(location.hash==='#keywords'&&!busy) load(); }; window.addEventListener('hashchange',tab); tab();
+})();</script>"""
+
 # FM が録れていないとき・radiko 録音が止められたときの知らせ(ふだんは何も出ない)
 RADIKO_PAUSE = r"""<div id="rk-pause" role="status"></div>
 <script>(()=>{
@@ -1591,7 +1662,8 @@ RADIKO_PAUSE = r"""<div id="rk-pause" role="status"></div>
   const load=async()=>{
     let s; try{ const r=await fetch('api/radiko',{credentials:'include',cache:'no-store'}); if(!r.ok) return; s=await r.json(); }catch(e){ return; }
     const no=new Set(seen()), miss=(s.miss||[]).filter(x=>!no.has(x.pid)), next=(s.nofm||[]).filter(x=>!no.has(x.pid));
-    box.textContent=''; box.classList.toggle('on',!!(s.paused||miss.length||next.length));
+    const gd=s.guide;
+    box.textContent=''; box.classList.toggle('on',!!(s.paused||miss.length||next.length||gd));
     if(miss.length||next.length){
       const w=el('div','','fm'), b=el('button','確認した','ok');
       b.onclick=()=>{ try{ localStorage.setItem(KEY,JSON.stringify([...seen(),...miss,...next].map(x=>x.pid||x).slice(-300))); }catch(e){} load(); };
@@ -1603,6 +1675,9 @@ RADIKO_PAUSE = r"""<div id="rk-pause" role="status"></div>
         const l=list(s.off?'録れない予定(radiko は使わない設定)':'受信機の空きがなく、radiko だけで録る予定',next,x=>t(x.start)+' '+x.title+'('+x.station+(s.off?'・'+x.why:'')+')'); l.open=next.length<=3; w.append(l); }
       box.append(w);
     }
+    if(gd){ const w=el('div','','fm'); w.append(el('b','番組表を radiko から取れません'));
+      w.append(el('div',(gd.last?t(gd.last)+' に取った番組表':'前の番組表')+'('+gd.old+'日分)と、いつもの時間割('+gd.weekly+'日分)で予約しています。特番や時間の変更は反映されません。'));
+      box.append(w); }
     if(!s.paused) return;
     const w=el('div','','fm'); w.append(el('b','radiko 録音は停止中、FM のみ'));
     w.append(el('div',d(s.paused)+' から。1日1回試し、録れるようになれば自動で戻ります。'+(s.last_probe&&s.last_probe!==s.paused?'(最後に試したのは '+d(s.last_probe)+')':'')));
@@ -1728,7 +1803,8 @@ GUIDE_SECTION = """
       else if(g.booked.length&&!rec.length) td.appendChild(el('span','bd bk','予約済み '+g.booked.join(' / ')));
       if(g.manual&&!g.skipped) td.appendChild(el('span','bd mn','個別に指定'+(g.booked.length?'':'(反映待ち)')));
       // なぜ予約されたか(どのキーワードが、どの欄に当たったか)
-      if(g.why&&g.why.kw&&!g.skipped){
+      if(g.why&&g.why.where==='時間割で指定'&&!g.skipped){ const w=el('span','why'); w.appendChild(el('b','','時間割で指定した枠')); td.appendChild(w);
+      } else if(g.why&&g.why.kw&&!g.skipped){
         const w=el('span','why'); w.appendChild(el('b','','キーワード「'+g.why.kw+'」'));
         w.appendChild(document.createTextNode(' が'+g.why.where+'に一致'));
         if(g.why.snip) w.appendChild(el('span','snip',g.why.snip));
@@ -2029,6 +2105,10 @@ def write_index(out_dir, base_url, feed_title, main_feeds, station_feeds,
 
     # ページ題名(タブ名を後ろに付ける)を JS に渡す。f-string の {} の中に
     # バックスラッシュを書けない(Python 3.8)ので先に作っておく
+    # 時間割の番組名の候補(選べば、今ある番組別フィードに入る)
+    tt_section = TIMETABLE_SECTION.replace("@@PROGS@@", "".join(
+        f'<option value="{escape(n, {chr(34): "&quot;"})}">'
+        for n, _f, _n in program_feeds))
     title_js = json.dumps(feed_title, ensure_ascii=False).replace("</", "<\\/")
     logos_js = json.dumps(logos or {}, ensure_ascii=False).replace("</", "<\\/")
     html = f"""<!DOCTYPE html>
@@ -2104,6 +2184,7 @@ def write_index(out_dir, base_url, feed_title, main_feeds, station_feeds,
 </div>
 <pre id="kw-out" class="term"></pre>
 </div>
+{tt_section}
 </section>
 <script>
 // タブ切り替え。URL の #guide などで開くタブを決める(ブックマーク可)。

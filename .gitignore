@@ -10,6 +10,8 @@ guide_cache.json
 radiko_state.json*
 radiko_only.json
 fm_watch.json
+timetable.txt*
+timetable_auto.*
 *.wav
 *.m4a
 *.mp3

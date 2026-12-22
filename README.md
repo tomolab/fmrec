@@ -161,6 +161,7 @@ nano keywords.txt      # 録りたい番組名
 | `radiko_timefree.sh` | radikoタイムフリー取得(rec_radiko_ts を呼ぶ) |
 | `radiko_guard.py` | radiko が続けて録れないとき、radiko 録音を休む・戻す |
 | `fm_watch.py` | FM の録音が本当に録れたかを確かめる(画面の知らせと、Podcast の題名の印に使う) |
+| `timetable.py` | 自前の時間割。番組表が取れない日の予約と、曜日・時間帯・局で決めた枠 |
 | `stop_recording.sh` | 録音の停止(FM/radiko) |
 | `tuner_status.py` | チューナー使用状況の表示 |
 | `schedule_lib.py` | 台帳操作ヘルパー(stop_recording から使用) |

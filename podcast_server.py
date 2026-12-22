@@ -196,6 +196,11 @@ class RangeHandler(SimpleHTTPRequestHandler):
                 return True
             self._json(*self._guide())
             return True
+        if self.path == "/api/timetable":
+            if not self._api_enabled():
+                return True
+            self._json(*self._timetable())
+            return True
         if self.path == "/api/radiko":
             if not self._api_enabled():
                 return True
@@ -321,15 +326,22 @@ class RangeHandler(SimpleHTTPRequestHandler):
             if data is not None:
                 self._json(*self._record_stop(str(data.get("pid", ""))))
             return True
-        if self.path in ("/api/manual", "/api/weekly"):
+        if self.path in ("/api/manual", "/api/weekly", "/api/timetable"):
             if not self._api_enabled():
                 return True
             data = self._read_json()
             if data is None:
                 return True
+            if self.path == "/api/timetable" and data.get("op") == "check":
+                # 足す前に、録音がどのフィードに入るかを調べる(何も変えない)
+                self._json(*self._timetable_feeds(str(data.get("line", ""))))
+                return True
             if self.path == "/api/manual":
                 err = self._update_manual(str(data.get("op", "")),
                                           str(data.get("pid", "")))
+            elif self.path == "/api/timetable":
+                err = self._update_timetable(str(data.get("op", "")),
+                                             str(data.get("line", "")))
             else:
                 err = self._add_weekly(str(data.get("sid", "")),
                                        str(data.get("kw", "")))
@@ -464,6 +476,103 @@ class RangeHandler(SimpleHTTPRequestHandler):
         out.append(res.get("output") or res.get("error", ""))
         return 200, {"ok": ok and code == 200 and bool(res.get("ok")),
                      "output": "\n".join(x for x in out if x)}
+
+    def _tt(self):
+        """(timetable.py, 局の設定)"""
+        sys.path.insert(0, self.base_dir)
+        import timetable
+        import schedule_programs as sp
+        return timetable, sp.load_stations(Path(os.environ.get(
+            "FMREC_STATIONS", Path(self.base_dir) / "stations.conf")))
+
+    def _timetable(self):
+        """手で決めた枠(timetable.txt)の一覧"""
+        try:
+            tt, st = self._tt()
+            slots, bad = tt.load_lines(st, Path(self.base_dir) / "timetable.txt")
+        except (Exception, SystemExit) as e:
+            return 500, {"error": f"時間割を読めません: {e}"}
+        now = datetime.now()
+        out = []
+        for x in slots:
+            nx = [o for o in tt.occurrences(x, now.date(), 400 if x["date"] else 8)
+                  if o[1] > now]
+            hm = lambda m: f"{m // 60}:{m % 60:02d}"
+            out.append({"line": x["raw"], "when": x["raw"].split()[0],
+                        "once": bool(x["date"]), "span": hm(x["s"]) + "-" + hm(x["e"]),
+                        "station": st[x["sid"]][1], "title": x["title"],
+                        "pfm": x["pfm"],
+                        "next": nx[0][0].strftime("%Y%m%d%H%M%S") if nx else ""})
+        return 200, {"slots": out,
+                     "bad": [{"line": l, "error": e} for _, l, e in bad],
+                     "stations": [{"sid": s, "name": v[1], "fm": v[0] is not None}
+                                  for s, v in st.items()]}
+
+    def _timetable_feeds(self, line):
+        """この枠の録音が入るフィード(make_podcast.py と同じ決め方)"""
+        try:
+            tt, st = self._tt()
+            slot, err = tt.parse_line(line, st)
+            if not slot:
+                return 400, {"error": err or "空の行です"}
+            import make_podcast as mp
+            stem = mp.program_stem(slot["title"]) or slot["title"]
+            stname = st[slot["sid"]][1]
+            if "NHK" in stname.upper() and stem.startswith("ニュース"):
+                stem = "NHKニュース"
+            safe = re.sub(r"[^\w\-]", "_", stem).strip("_")[:80] or "program"
+            out = {"program": stem, "keywords": [], "new": not (
+                Path(self.directory) / f"feed_p_{safe}.xml").is_file()}
+            conf = self._conf()
+            if conf.get("PODCAST_KEYWORD_FEEDS", "yes").lower() != "no":
+                defs, gnots = mp.load_keyword_feeds(
+                    Path(self.keyword_file), Path(os.environ.get(
+                        "FMREC_STATIONS",
+                        Path(self.base_dir) / "stations.conf")))
+                occ = tt.occurrences(slot, datetime.now().date(),
+                                     400 if slot["date"] else 8)
+                air = occ[0][0] if occ else None
+                text = f"{slot['title']} {slot['pfm']}"
+                for d in defs:
+                    if not d["suppress"] and d["kw"] not in out["keywords"] \
+                            and mp.keyword_hit(d, gnots, text, stname, air):
+                        out["keywords"].append(d["kw"])
+            return 200, out
+        except (Exception, SystemExit) as e:
+            return 500, {"error": f"フィードを調べられません: {e}"}
+
+    def _update_timetable(self, op, line):
+        """timetable.txt に1行足す(add)/ 消す(del)"""
+        line = " ".join(line.split())
+        if op not in ("add", "del") or not line:
+            return "op は add / del のどちらかです"
+        path = Path(self.base_dir) / "timetable.txt"
+        try:
+            tt, st = self._tt()
+        except (Exception, SystemExit) as e:
+            return f"時間割を扱えません: {e}"
+        if op == "add":
+            slot, err = tt.parse_line(line, st)
+            if not slot:
+                return err or "空の行です"
+        with self._manual_lock:
+            text = path.read_text(encoding="utf-8") if path.exists() else ""
+            old = text.splitlines()
+            same = [l for l in old if " ".join(l.split()) == line]
+            if op == "add":
+                if same:
+                    return "同じ枠がもうあります"
+                new = old + [line]
+            else:
+                if not same:
+                    return "その枠は見つかりません。画面を読み直してください"
+                new = [l for l in old if " ".join(l.split()) != line]
+            if text:
+                path.with_suffix(".txt.bak").write_text(text, encoding="utf-8")
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text("\n".join(new) + ("\n" if new else ""), encoding="utf-8")
+            tmp.replace(path)
+        return None
 
     def _add_weekly(self, sid, kw):
         """keywords.txt に「キーワード @局ID」を1行足す(同じ行があれば何もしない)"""
@@ -910,6 +1019,11 @@ class RangeHandler(SimpleHTTPRequestHandler):
                         if x.get("end", "") > week]}
         only = [x for x in read("radiko_only.json", [])
                 if x.get("end", "") > now.strftime(fmt)]
+        gc = read("guide_cache.json", {})
+        if gc.get("guide_ok") is False:
+            src = list(gc.get("source", {}).values())
+            out["guide"] = {"last": gc.get("generated", ""),
+                            "old": src.count("old"), "weekly": src.count("weekly")}
         if self._radiko_off():
             # RADIKO_RECORD="no": FM で録れないものは、どこにも残らない
             out.update(paused="", off=True, nofm=only)
