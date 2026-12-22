@@ -20,6 +20,13 @@ CONF="${FMREC_CONF:-${SCRIPT_DIR}/fmrec.conf}"
 source "${CONF}"
 if [ -n "${EXTRA_PATH:-}" ]; then export PATH="${EXTRA_PATH}:${PATH}"; fi
 
+# --probe <局ID>: 録音せず、つながるかだけを試す(終了コード0 = つながった)
+probe=0
+if [ "${1:-}" = "--probe" ]; then
+    probe=1
+    set -- "${2:?局ID}" 1 "probe" "" "" ""
+fi
+
 sid="${1}"
 minutes="${2}"
 program_name="${3}"
@@ -66,22 +73,53 @@ err() {
     echo "$1" >&2
     exit 1
 }
+# --- 止められたときの見張り(radiko_guard.py)。無ければ今までどおり動く ---
+guard() {
+    [ -f "${SCRIPT_DIR}/radiko_guard.py" ] || return 1
+    RADIKO_DENY_LIMIT="${RADIKO_DENY_LIMIT:-3}" python3 "${SCRIPT_DIR}/radiko_guard.py" "$@" 2>> "${logfile}"
+}
+# 録れなかったことを数える。$1: 相手の応答の番号 / $2: 理由
+# 応答が無い(000)、相手の不調(5xx)は「止められた」とは数えない
+note_deny() {
+    [ "${probe}" -eq 1 ] && return
+    case "$1" in ""|000|5??) return ;; esac
+    if [ "$(guard deny "${sid}_${start_ts:-$(date +%Y%m%d%H%M)}" "${sid}" "$2")" = "paused" ]; then
+        echo "$(date '+%F %T') radiko 録音を停止中にしました(続けて録れなかったため)。FM の録音は続きます。1日1回試します" >> "${logfile}"
+    fi
+}
+if [ "${probe}" -eq 0 ] && [ "${RADIKO_RECORD:-yes}" = "no" ]; then
+    echo "$(date '+%F %T') 設定(RADIKO_RECORD=no)により radiko は録りません [${sid}]: ${program_name}" >> "${logfile}"
+    exit 0
+fi
+if [ "${probe}" -eq 0 ] && guard paused; then
+    echo "$(date '+%F %T') radiko 停止中のため録音しません [${sid}]: ${program_name}" >> "${logfile}"
+    exit 0
+fi
 command -v curl > /dev/null || err "curl が見つかりません"
 command -v ffmpeg > /dev/null || err "ffmpeg が見つかりません (PATH=${PATH})"
+
+# 1行目が #EXTM3U か。echo | head | grep -q は pipefail と組むと、正しい応答でも
+# まれに失敗になる(先に読み終えた側が閉じるため)ので、パイプを使わずに調べる
+is_m3u() { [[ "${1%%$'\n'*}" == *"#EXTM3U"* ]]; }
 
 # --- 認証 (auth1 -> partialkey -> auth2) ---
 AUTHKEY="bcd151073c03b352e1ef2fd66c32209da9ca0afa"
 # 認証は関数にして、録音の途中で接続が切れたときにもやり直せるようにする
 # (しないと古い認証のまま取り直し続け、そこから先が録れない)
 auth_err=""
+auth_code="000"   # 最後の応答の番号(000 は応答なし)
 do_auth() {
     local auth1 offset length partialkey
-    auth1=$(curl -s -i \
+    auth_code="000"
+    auth1=$(curl -s -i --max-time 15 \
     -H "X-Radiko-App: pc_html5" \
     -H "X-Radiko-App-Version: 0.0.1" \
     -H "X-Radiko-User: dummy_user" \
     -H "X-Radiko-Device: pc" \
     "https://radiko.jp/v2/api/auth1") || { auth_err="auth1 接続失敗"; return 1; }
+    auth_code=$(echo "${auth1}" | tr -d '\r' | awk 'NR==1{print $2}')
+    [ -n "${auth_code}" ] || auth_code="000"
+    case "${auth_code}" in 2??) ;; *) auth_err="auth1 HTTP ${auth_code}"; return 1 ;; esac
 
     token=$(echo "${auth1}" | tr -d '\r' | awk -F': ' 'tolower($1)=="x-radiko-authtoken"{print $2}')
     offset=$(echo "${auth1}" | tr -d '\r' | awk -F': ' 'tolower($1)=="x-radiko-keyoffset"{print $2}')
@@ -91,14 +129,31 @@ do_auth() {
 
     partialkey=$(printf '%s' "${AUTHKEY}" | dd bs=1 "skip=${offset}" "count=${length}" 2>/dev/null | base64)
 
-    curl -s -o /dev/null \
+    auth_code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 \
     -H "X-Radiko-AuthToken: ${token}" \
     -H "X-Radiko-Partialkey: ${partialkey}" \
     -H "X-Radiko-User: dummy_user" \
     -H "X-Radiko-Device: pc" \
-    "https://radiko.jp/v2/api/auth2" || { auth_err="auth2 失敗"; return 1; }
+    "https://radiko.jp/v2/api/auth2") || { auth_err="auth2 接続失敗"; return 1; }
+    case "${auth_code}" in 2??) ;; *) auth_err="auth2 HTTP ${auth_code}"; return 1 ;; esac
 }
-do_auth || err "${auth_err}"
+# やり直しの間隔(秒)。だんだん延ばして、相手に負担をかけない
+retry_waits=(2 5 10 30 60 300)
+# 続けてこの回数だけ断られたら(401/403)、この番組の radiko はあきらめる
+DENY_LIMIT=6
+wait_retry() {
+    # $1: 何回目の失敗か / $2: 相手から応答があれば1(無いときは60秒まで)
+    local i=$(( $1 - 1 )) max=5 n
+    [ "$2" -eq 1 ] || max=4
+    [ "${i}" -gt "${max}" ] && i=${max}
+    for (( n = 0; n < retry_waits[i]; n++ )); do
+        [ "${stop_requested:-0}" -eq 1 ] && return
+        [ "$(date +%s)" -ge "${end_epoch}" ] && return
+        sleep 1
+    done
+}
+is_denied() { [ "$1" = "401" ] || [ "$1" = "403" ]; }
+do_auth || { note_deny "${auth_code}" "${auth_err}"; err "${auth_err}"; }
 
 # --- ライブストリームURLの動的取得 ---
 # timefree="0" areafree="0" の url_template を先頭から採用する
@@ -122,6 +177,7 @@ if [ "${#candidates[@]}" -eq 0 ]; then
 fi
 if [ "${#candidates[@]}" -eq 0 ]; then
     echo "$(date '+%F %T') ストリームXML解析失敗 [${sid}] 先頭400文字: $(echo "${stream_xml}" | head -c 400)" >> "${logfile}"
+    [ -n "${stream_xml}" ] && note_deny 200 "ストリームURLの解析失敗"
     err "ストリームURLの解析失敗(record_error.log にXMLの内容を記録しました)"
 fi
 
@@ -134,8 +190,8 @@ fallback_url=""
 for base in "${candidates[@]}"; do
     for u in "${base}?station_id=${sid}&l=15&lsid=${lsid}&type=b" "${base}"; do
         body=$(fetch_master "${u}")
-        echo "${body}" | head -1 | grep -q "#EXTM3U" || continue
-        if echo "${body}" | grep -q "medialist"; then
+        is_m3u "${body}" || continue
+        if [[ "${body}" == *medialist* ]]; then
             # 新仕様(ffmpeg非互換)。他候補が全滅した場合の最終手段として保持
             [ -z "${fallback_url}" ] && fallback_url="${u}"
             continue
@@ -156,6 +212,9 @@ if [ -z "${full_url}" ]; then
             echo "  応答: $(fetch_master "${base}" | head -c 150)"
         done
     } >> "${logfile}"
+    pl_code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 \
+        -H "X-Radiko-AuthToken: ${token}" "${candidates[0]}")
+    note_deny "${pl_code}" "プレイリスト取得失敗(HTTP ${pl_code})"
     err "プレイリスト取得失敗(record_error.log に候補と応答を記録しました)"
 fi
 echo "stream: ${full_url}"
@@ -236,6 +295,16 @@ sys.stdout.buffer.write(data[off:])
 PYEOF
 }
 
+if [ "${probe}" -eq 1 ]; then
+    # 音の一覧まで取れるかを確かめて終わる
+    ml=$(fetch_master "${full_url}")
+    if [[ "${ml}" == *medialist* ]]; then
+        ml=$(fetch_master "$(echo "${ml}" | grep -o 'https\?://[^ ]*medialist[^ ]*' | head -1 | tr -d '\r')")
+    fi
+    [[ "${ml}" == *.aac* ]] && exit 0
+    err "つながるかの試験: 音の一覧が取れません"
+fi
+
 record_via_chunks() {
     # $1: マスタープレイリストURL / $2: 追記先ADTSファイル
     local master medialist end_epoch playlist seg tmp idx=0
@@ -249,35 +318,54 @@ record_via_chunks() {
     fi
     end_epoch=$(( $(date +%s) + endtime ))
     local -A seen=()
-    local lost_at=0 reauth_fail=0
+    local lost_at=0 tries=0 denied=0 reauth_ok=0 refused answered nm pl_code
     local first=1 all_segs total skip i2
     while [ "$(date +%s)" -lt "${end_epoch}" ] \
           && [ "${stop_requested}" -eq 0 ]; do
-        playlist=$(curl -s --max-time 10 \
+        playlist=$(curl -s --max-time 10 -w '\n%{http_code}' \
             -H "X-Radiko-AuthToken: ${token}" "${medialist}")
-        if ! echo "${playlist}" | head -1 | grep -q "#EXTM3U"; then
-            # 接続切れ(認証の期限など)。認証からやり直して、続きを取る
+        pl_code="${playlist##*$'\n'}"
+        playlist="${playlist%$'\n'*}"
+        if ! is_m3u "${playlist}"; then
+            # 接続切れ(認証の期限など)。認証からやり直して、続きを取る。
+            # 間隔は延ばしていき、はっきり断られ続けたらあきらめる
             if [ "${lost_at}" -eq 0 ]; then
                 lost_at=$(date +%s)
-                echo "$(date '+%F %T') radiko 接続切れ、認証からやり直します [${sid}]" >> "${logfile}"
+                echo "$(date '+%F %T') radiko 接続切れ(HTTP ${pl_code})、認証からやり直します [${sid}]" >> "${logfile}"
             fi
-            if ! do_auth; then
-                reauth_fail=$(( reauth_fail + 1 ))
-                [ $(( reauth_fail % 10 )) -eq 1 ] && \
-                    echo "$(date '+%F %T') radiko 認証のやり直し失敗(${reauth_fail}回目): ${auth_err} [${sid}]" >> "${logfile}"
-                sleep 3
-                continue
+            tries=$(( tries + 1 ))
+            refused=0; answered=0
+            [ "${pl_code}" != "000" ] && answered=1
+            # 認証は通ったのに音の一覧を断られた
+            [ "${reauth_ok}" -eq 1 ] && is_denied "${pl_code}" && refused=1
+            reauth_ok=0
+            if do_auth; then
+                reauth_ok=1
+                answered=1
+                master=$(fetch_master "$1")
+                nm=$(echo "${master}" | grep -o 'https\?://[^ ]*medialist[^ ]*' | head -1 | tr -d '\r')
+                [ -n "${nm}" ] && medialist="${nm}"
+            else
+                [ "${auth_code}" != "000" ] && answered=1
+                is_denied "${auth_code}" && refused=1
+                echo "$(date '+%F %T') radiko 認証のやり直し失敗(${tries}回目): ${auth_err} [${sid}]" >> "${logfile}"
             fi
-            master=$(fetch_master "$1")
-            local nm
-            nm=$(echo "${master}" | grep -o 'https\?://[^ ]*medialist[^ ]*' | head -1 | tr -d '\r')
-            [ -n "${nm}" ] && medialist="${nm}"
-            sleep 2
+            if [ "${refused}" -eq 1 ]; then
+                denied=$(( denied + 1 ))
+            else
+                [ "${reauth_ok}" -eq 1 ] || denied=0
+            fi
+            if [ "${denied}" -ge "${DENY_LIMIT}" ]; then
+                echo "$(date '+%F %T') radiko 拒否: ${denied}回断られたため、この番組の radiko をやめます [${sid}]" >> "${logfile}"
+                note_deny "403" "録音中に断られた"
+                break
+            fi
+            wait_retry "${tries}" "${answered}"
             continue
         fi
         if [ "${lost_at}" -ne 0 ]; then
             echo "$(date '+%F %T') radiko 接続が戻りました($(( $(date +%s) - lost_at ))秒) [${sid}]" >> "${logfile}"
-            lost_at=0; reauth_fail=0
+            lost_at=0; tries=0; denied=0; reauth_ok=0
         fi
         if [ "${first}" -eq 1 ]; then
             # ライブエッジ追従: radikoのプレイリストは接続時点で過去60秒前後
@@ -316,6 +404,10 @@ record_via_chunks() {
             sleep 1
         done
     done
+    # 最後までつながっていれば「録れた」と伝える(停止中なら再開になる)
+    if [ "${idx}" -gt 0 ] && [ "${lost_at}" -eq 0 ] && [ "$(guard ok)" = "resumed" ]; then
+        echo "$(date '+%F %T') radiko 録音を再開しました" >> "${logfile}"
+    fi
     [ "${idx}" -gt 0 ]  # 1本も取れなければ失敗
 }
 

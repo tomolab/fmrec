@@ -25,6 +25,20 @@ station_name="${6}"
 
 logfile="${OUTPUT_DIR}/record_error.log"
 
+# --- 止められたときの見張り(radiko_guard.py)。無ければ今までどおり動く ---
+guard() {
+    [ -f "${SCRIPT_DIR}/radiko_guard.py" ] || return 1
+    RADIKO_DENY_LIMIT="${RADIKO_DENY_LIMIT:-3}" python3 "${SCRIPT_DIR}/radiko_guard.py" "$@" 2>> "${logfile}"
+}
+if [ "${RADIKO_RECORD:-yes}" = "no" ]; then
+    echo "$(date '+%F %T') 設定(RADIKO_RECORD=no)により radiko は録りません [${sid}]: ${program_name}" >> "${logfile}"
+    exit 0
+fi
+if guard paused; then
+    echo "$(date '+%F %T') radiko 停止中のため取得しません [${sid}]: ${program_name}" >> "${logfile}"
+    exit 0
+fi
+
 # --- カバーアート埋め込み(番組画像 FMREC_IMG があれば) ---
 embed_cover() {
     local target="$1"

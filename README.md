@@ -159,6 +159,8 @@ nano keywords.txt      # 録りたい番組名
 | `radiko_live.sh` | radikoライブ録音 |
 | `radiko_play.sh` | radiko の放送を「放送中」タブで聴く(録音はしない。配信サーバーが起動する) |
 | `radiko_timefree.sh` | radikoタイムフリー取得(rec_radiko_ts を呼ぶ) |
+| `radiko_guard.py` | radiko が続けて録れないとき、radiko 録音を休む・戻す |
+| `fm_watch.py` | FM の録音が本当に録れたかを確かめる(画面の知らせと、Podcast の題名の印に使う) |
 | `stop_recording.sh` | 録音の停止(FM/radiko) |
 | `tuner_status.py` | チューナー使用状況の表示 |
 | `schedule_lib.py` | 台帳操作ヘルパー(stop_recording から使用) |
@@ -201,7 +203,7 @@ nano keywords.txt      # 録りたい番組名
 - **商用で使うこと・売ることはできません。**
 - 無保証です。
 
-2026年12月22日より前に公開した版は MIT License でした。その版には、引き続き MIT License が適用されます。
+2026年12月22日の commit 196f1bd までの版は MIT License でした。その版には、引き続き MIT License が適用されます。
 
 radiko の録音は個人利用の範囲で行ってください。録音物の再配布や商用提供は
 radiko の利用規約に抵触する可能性があります。

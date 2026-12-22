@@ -26,7 +26,7 @@ import subprocess
 import sys
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -195,6 +195,11 @@ class RangeHandler(SimpleHTTPRequestHandler):
             if not self._api_enabled():
                 return True
             self._json(*self._guide())
+            return True
+        if self.path == "/api/radiko":
+            if not self._api_enabled():
+                return True
+            self._json(200, self._radiko_state())
             return True
         if self.path == "/api/live":
             if not self._api_enabled():
@@ -680,13 +685,14 @@ class RangeHandler(SimpleHTTPRequestHandler):
         except Exception:
             pass
         rk_streams = {x.get("sid"): x for x in streams if x.get("src") == "radiko"}
+        rk_off = self._radiko_off()     # RADIKO_RECORD="no" なら聴くボタンも出さない
         for k, pv in list(RangeHandler._rk_pending.items()):
             if k in rk_streams or nowt - pv[0] > 45:
                 RangeHandler._rk_pending.pop(k, None)
         for sid, v in st.items():
             freq, name, mode = v[0], v[1], v[2]
             fm = freq is not None and mode != "radiko"
-            rk = mode in ("radiko", "both")
+            rk = mode in ("radiko", "both") and not rk_off
             if not fm and not rk:
                 continue
             item = {"sid": sid, "name": name, "freq": freq if fm else None,
@@ -878,6 +884,43 @@ class RangeHandler(SimpleHTTPRequestHandler):
             shutil.rmtree(Path(self.live_dir) / fd, ignore_errors=True)
         return 200, {"ok": True}
 
+    def _radiko_off(self):
+        """radiko で録らない設定(RADIKO_RECORD="no")か"""
+        try:
+            return load_conf(CONF_PATH).get(
+                "RADIKO_RECORD", "yes").strip().lower() == "no"
+        except (Exception, SystemExit):
+            return False
+
+    def _radiko_state(self):
+        """画面の上の知らせ: FM で録れていない番組(fm_watch.py)、これから
+        FM で録れない番組、radiko 録音が止められていないか(radiko_guard.py)"""
+        def read(name, default):
+            try:
+                return json.loads((Path(self.base_dir) / name).read_text(
+                    encoding="utf-8"))
+            except (OSError, ValueError):
+                return default
+        st = read("radiko_state.json", {})
+        fmt = "%Y%m%d%H%M%S"
+        now = datetime.now()
+        week = (now - timedelta(days=7)).strftime(fmt)
+        out = {"paused": st.get("paused", ""),
+               "miss": [x for x in read("fm_watch.json", {}).get("miss", [])
+                        if x.get("end", "") > week]}
+        only = [x for x in read("radiko_only.json", [])
+                if x.get("end", "") > now.strftime(fmt)]
+        if self._radiko_off():
+            # RADIKO_RECORD="no": FM で録れないものは、どこにも残らない
+            out.update(paused="", off=True, nofm=only)
+        elif out["paused"]:
+            out["last_probe"] = st.get("last_probe", "")
+            out["lost"] = only
+        else:
+            out["nofm"] = [x for x in only
+                           if x.get("why") == "受信機の空きなし"]
+        return out
+
     def _guide(self):
         """番組表(guide_cache.json)に、予約・指定の状態を付けて返す"""
         base = Path(self.base_dir)
@@ -900,6 +943,7 @@ class RangeHandler(SimpleHTTPRequestHandler):
         # 台帳(registered.log)の予約を局ごとに集める
         fmt = "%Y%m%d%H%M%S"
         booked = {}
+        rk_off = self._radiko_off()
         own_ids = set()   # 台帳に番組IDそのもので載っている番組
         rp = base / "registered.log"
         if rp.exists():
@@ -915,6 +959,8 @@ class RangeHandler(SimpleHTTPRequestHandler):
                 sid = f[0].split("#")[0].rsplit("_", 1)[0]
                 own_ids.add(f[0].split("#")[0])
                 kind = "radiko" if f[1].startswith("R") else f"tuner{f[1]}"
+                if rk_off and kind == "radiko" and en > datetime.now():
+                    continue      # 予約は残っているが、録らない
                 booked.setdefault(sid, []).append((st, en, kind))
         now = datetime.now()
         for g in cache.get("programs", []):
@@ -952,7 +998,8 @@ class RangeHandler(SimpleHTTPRequestHandler):
                                  if v[0] is not None and v[2] != "radiko")
             # radiko で聴ける局
             cache["radiko"] = sorted(sid for sid, v in stl.items()
-                                     if v[2] in ("radiko", "both"))
+                                     if v[2] in ("radiko", "both")
+                                     and not rk_off)
             # そのうち、録音中で「最初から聴く」ができる局
             freqs = [float(x.get("freq") or 0) for x in self._live_streams()
                      if x.get("full_url") and x.get("mode") == "rec"]

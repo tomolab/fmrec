@@ -301,6 +301,8 @@ def main():
 
     # radiko
     print("\n[radiko]")
+    if conf.get("RADIKO_RECORD", "yes").strip().lower() == "no":
+        print("  録らない設定です(RADIKO_RECORD=no)。下の予約が残っていても録りません")
     # tuner "R"=ライブ録音, "RT"=タイムフリー取得(旧台帳の"R"は両方混在)
     active_live = [e for e in entries
                    if e["tuner"] == "R" and e["start"] <= now < e["end"]]

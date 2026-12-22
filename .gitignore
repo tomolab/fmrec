@@ -7,6 +7,9 @@ keywords.txt
 registered.log
 manual.txt
 guide_cache.json
+radiko_state.json*
+radiko_only.json
+fm_watch.json
 *.wav
 *.m4a
 *.mp3

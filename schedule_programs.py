@@ -37,6 +37,8 @@ SCHEDULE_LOG = BASE_DIR / "registered.log"
 MANUAL_FILE = BASE_DIR / "manual.txt"
 # index.html の番組表が読む、取得済み番組表の写し
 GUIDE_CACHE = BASE_DIR / "guide_cache.json"
+# FM では録れない(radiko だけが頼りの)予約。radiko 停止中に画面へ出す
+RADIKO_ONLY = BASE_DIR / "radiko_only.json"
 TIME_FMT = "%Y%m%d%H%M%S"
 UA = {"User-Agent": "Mozilla/5.0"}
 MODES = ("fm", "both", "radiko")
@@ -899,6 +901,64 @@ def do_retry(pattern):
           f"(放送済みならタイムフリー取得、既存録音があればスキップ)\n")
 
 
+def radiko_probe(conf, stations):
+    """radiko 録音が停止中なら、1日1回だけつながるかを試す。
+    戻り値: まだ停止中なら True"""
+    try:
+        import radiko_guard as rg
+    except ImportError:
+        return False
+    if conf.get("RADIKO_DENY_LIMIT", "3").strip() == "0" or not rg.is_paused():
+        return False
+    script = conf.get("RADIKO_LIVE_SCRIPT", "")
+    sid = next((s for s, v in stations.items() if v[2] in ("both", "radiko")),
+               None)
+    if sid and script and Path(script).exists() and rg.probe_due():
+        rg.mark_probe()
+        try:
+            r = subprocess.run([script, "--probe", sid], timeout=90,
+                               stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+            if r.returncode == 0:
+                rg.ok()
+                print("radiko: つながるようになったため、録音を再開します")
+                return False
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        print("radiko: 試しましたが、まだ録音できません(次は明日)")
+    print("注意: radiko 録音は停止中です。録音は FM だけになります")
+    return True
+
+
+def save_radiko_only(matches, entries, stations, now):
+    """これからの予約のうち、FM の録音が無いもの(radiko が止まると
+    録れないもの)を控える"""
+    fm = [(e["prog_id"].split("#")[0].rsplit("_", 1)[0], e["start"], e["end"])
+          for e in entries if str(e["tuner"]).isdigit()]
+    out = []
+    for m in sorted(matches, key=lambda x: x["start"]):
+        if m["end"] <= now:
+            continue
+        dur = (m["end"] - m["start"]).total_seconds()
+        if any(s == m["sid"] and (min(e, m["end"]) - max(b, m["start"])
+                                  ).total_seconds() >= dur * 0.5
+               for s, b, e in fm):
+            continue
+        freq, name, mode = stations[m["sid"]][:3]
+        out.append({"pid": m["prog_id"], "title": m["title"], "station": name,
+                    "start": m["start"].strftime(TIME_FMT),
+                    "end": m["end"].strftime(TIME_FMT),
+                    "why": "FM で受信しない局" if freq is None or mode == "radiko"
+                    else "受信機の空きなし"})
+    try:
+        tmp = RADIKO_ONLY.with_suffix(".tmp")
+        tmp.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(RADIKO_ONLY)
+    except OSError as e:
+        print(f"注意: {RADIKO_ONLY.name} の保存に失敗: {e}", file=sys.stderr)
+    return out
+
+
 def main():
     # --retry <文字列>: 該当番組を台帳から消して録り直す
     if "--retry" in sys.argv:
@@ -997,11 +1057,17 @@ def main():
     #       番組の取得と、ライブ不可時のフォールバックに使う
     #       timefree = 常に放送終了後のタイムフリー取得
     radiko_method = conf.get("RADIKO_METHOD", "live").lower()
+    # RADIKO_RECORD="no": radiko では録らない(番組表は radiko から取る)。
+    # すでに入っている radiko の予約も、録音スクリプトが始まる直前にやめる
+    radiko_off = conf.get("RADIKO_RECORD", "yes").strip().lower() == "no"
+    if radiko_off:
+        tf_enabled = live_enabled = False
+        print("radiko 録音は使わない設定です(RADIKO_RECORD=no)。FM だけで録ります")
     radiko_enabled = tf_enabled or live_enabled
 
     # radiko設定が中途半端な場合は原因を具体的に示す
     tf_path = conf.get("RADIKO_TF_SCRIPT", "")
-    if tf_path and not tf_enabled:
+    if tf_path and not tf_enabled and not radiko_off:
         if not rk_script:
             print("注意: RADIKO_TF_SCRIPT は設定されていますが "
                   "RADIKO_TIMEFREE_SCRIPT が未設定のため、タイムフリー"
@@ -1014,7 +1080,7 @@ def main():
     if tf_path and not Path(tf_path).exists():
         print(f"注意: RADIKO_TF_SCRIPT のファイルがありません: "
               f"{tf_path}", file=sys.stderr)
-    if live_script and not live_enabled:
+    if live_script and not live_enabled and not radiko_off:
         print(f"注意: RADIKO_LIVE_SCRIPT のファイルがありません: "
               f"{live_script} (ライブ録音は無効です)", file=sys.stderr)
 
@@ -1027,6 +1093,7 @@ def main():
         die(f"SDR_RECORD_SCRIPT が見つかりません: {sdr_record_script!r}\n"
             f"(TUNER_TYPES に shark が無いため SDR 用の録音スクリプトが必要です)")
 
+    radiko_paused = False if radiko_off else radiko_probe(conf, stations)
     keywords, global_nots = load_keywords(kw_path)
     entries = load_schedule()
     now = datetime.now()
@@ -1360,7 +1427,7 @@ def main():
         if mode in ("both", "radiko") and rk_id not in registered:
             if radiko_enabled:
                 schedule_radiko()
-            elif not warned_no_radiko[0]:
+            elif not warned_no_radiko[0] and not radiko_off:
                 warned_no_radiko[0] = True
                 print("警告: radiko録音が未設定のため、both/radiko指定局の"
                       "radiko録音はスキップします (fmrec.conf の "
@@ -1606,6 +1673,12 @@ def main():
               f"[{station_name} {freq}MHz] {m['title']} / {m['pfm']}")
 
     save_schedule(entries)
+    only = save_radiko_only(matches, entries, stations, now)
+    if radiko_paused or radiko_off:
+        for x in only:
+            print(f"警告: radiko を使わないため録れません({x['why']}): "
+                  f"{x['start'][4:6]}/{x['start'][6:8]} {x['start'][8:10]}:"
+                  f"{x['start'][10:12]} [{x['station']}] {x['title']}")
 
 
 if __name__ == "__main__":

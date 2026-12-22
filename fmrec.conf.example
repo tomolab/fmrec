@@ -131,6 +131,10 @@ EXTRA_MINUTES="1"
 # radiko は EXTRA_MINUTES のまま(配信の遅れがあるため)
 #EXTRA_SECONDS="30"
 
+# radiko が続けて録れないとき(別々の番組でこの回数)、radiko 録音を自動で休む。
+# FM の録音は続く。1日1回だけ試し、録れるようになれば自動で戻る。"0" で使わない
+#RADIKO_DENY_LIMIT="3"
+
 # キーワードファイルのパス(空ならスクリプトと同じディレクトリの keywords.txt)
 KEYWORD_FILE=""
 
@@ -172,6 +176,10 @@ RADIKO_TF_SCRIPT=""
 #              ライブ不可時のフォールバックにはタイムフリーを使用
 #       timefree = 常に放送終了後にタイムフリーから取得
 RADIKO_METHOD="live"
+
+# radiko を録音・再生に使わないなら "no"(FM だけになり、「radiko」ボタンも消える)。
+# 番組表は "no" でも radiko から取る
+#RADIKO_RECORD="yes"
 
 # ラジコプレミアム(エリアフリー)を使う場合のみ設定
 # (タイムフリー取得で有効。ライブ録音は自エリアのみ)

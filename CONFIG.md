@@ -78,6 +78,7 @@
 | `EXTRA_MINUTES` | `1` | 番組の終わりから余分に録る分数 |
 | `EXTRA_SECONDS` | (なし) | FM だけ秒で指定する(例 `30`)。書けば FM は `EXTRA_MINUTES` の代わりにこれを使う。radiko は `EXTRA_MINUTES` のまま |
 | `RADIKO_DELAY_SECONDS` | `20` | radiko の配信の遅れを補う秒数。頭に前の番組が長く入るなら増やし、本編の頭が欠けるなら減らす(SETUP.md 6章) |
+| `RADIKO_DENY_LIMIT` | `3` | 別々の番組で続けてこの回数、radiko が録れなかったら、radiko 録音を自動で休む(FM は続ける)。1日1回試し、録れれば戻る。`0` で使わない |
 | `MERGE_BRIDGE_MAX_MINUTES` | `20` | FM で、同じ番組の間に挟まる別番組がこの分数以内なら1本に録る。前半が30分以上の番組だけが対象。`0` でしない |
 | `SHORT_FAIL_RATIO` | `0.5` | 実際の長さが予定のこの割合より短ければ失敗とし、`failed/` に移す。手動で止めたものは対象外 |
 
@@ -101,6 +102,7 @@
 | `RADIKO_TIMEFREE_SCRIPT` | 同梱 `radiko_timefree.sh` のパス(タイムフリー取得ラッパー) |
 | `RADIKO_TF_SCRIPT` | 外部ツール `rec_radiko_ts.sh` のパス(タイムフリー本体) |
 | `RADIKO_METHOD` | `live`=放送をリアルタイム録音(既定)/`timefree`=常に放送後に取得 |
+| `RADIKO_RECORD` | `yes`(既定)/`no`=radiko では録らず、「radiko」で聴くボタンも出さない。番組表は radiko から取る。残っている radiko の予約は、始まる直前にやめる(取り直しは不要)。変えたら `./schedule_programs.py` を一度実行する |
 | `RADIKO_MAIL` / `RADIKO_PASSWORD` | ラジコプレミアム(エリアフリー)を使う場合のみ |
 
 役割の整理:

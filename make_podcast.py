@@ -114,7 +114,7 @@ def build_feed(title, base_url, items, image_url=""):
     for it in items:
         parts += [
             '<item>',
-            f'<title>{escape(it["title"])}</title>',
+            f'<title>{escape(it.get("mark", "") + it["title"])}</title>',
             f'<itunes:author>{escape(it["author"])}</itunes:author>',
             f'<itunes:subtitle>{escape(it["album"])}</itunes:subtitle>',
             # 改行を <br> に変換して HTML として入れる(CDATA)。生の改行は
@@ -477,6 +477,22 @@ def main():
     # メタデータを先に取得
     files_meta_all = [(p, ffprobe_meta(p)) for p in files]
 
+    # FM の録音が本当に録れたかを確かめる(fm_watch.py)。調べられなくても
+    # フィードはいつもどおり作る
+    fm_miss, fw = [], None
+    try:
+        sys.path.insert(0, str(BASE_DIR))
+        import fm_watch as fw
+        import schedule_programs as sp
+        fm_miss = fw.check(
+            sp.load_schedule(),
+            sp.load_stations(Path(os.environ.get(
+                "FMREC_STATIONS", BASE_DIR / "stations.conf"))),
+            [(p.name, parse_air_datetime(p.name), m["duration"])
+             for p, m in files_meta_all])
+    except (Exception, SystemExit) as e:
+        print(f"注意: FM 録音の確認ができませんでした: {e}", file=sys.stderr)
+
     # FM/radiko の二重録音を1つにまとめる(FM優先、FM途中切れ時radiko)
     if dedup:
         keep = {id(p) for p, _ in dedup_fm_priority(files_meta_all)}
@@ -551,6 +567,18 @@ def main():
             "desc": description,
             "art": art_url,
         }
+        # Podcast で聴いていても、FM が録れていないと気づけるように印を付ける
+        x = fw.find(fm_miss, p.name, air) if fm_miss else None
+        if x:
+            if x["kind"] == "none":
+                d["mark"] = "【FM録れず】"
+                note = "FM の録音がありません。これは radiko の録音です。"
+            else:
+                d["mark"] = "【FM途中まで】"
+                note = f"FM の録音は途中まで({x['min']}/{x['want']}分)です。"
+                if "_radiko_" in p.name:
+                    note += "これは radiko の録音です。"
+            d["desc"] = note + "\n" + description
         if with_alt:
             alt = [to_item(q, m, False) for q, m in alt_of(p)]
             if alt:
@@ -904,6 +932,12 @@ details.howto summary{cursor:pointer;color:var(--primary);font-weight:600}
 /* 予約状況 */
 #st-out{background:var(--card);color:var(--text);font-size:.78em;padding:.7em;border-radius:.5em;
  white-space:pre-wrap;line-height:1.5;border:1px solid var(--line)}
+#rk-pause{display:none;margin:.6em 0;padding:.6em .8em;border-radius:.5em;font-size:.9em;
+ background:var(--danger-weak);border:1px solid var(--danger)} #rk-pause.on{display:block}
+#rk-pause details{margin-top:.2em} #rk-pause .fm{margin-top:.5em} #rk-pause b+.fm{margin-top:0}
+#rk-pause .ok{float:right;margin-left:.6em;background:var(--card);color:var(--primary);border:1px solid var(--primary);
+ border-radius:1em;padding:.2em .8em;font-size:.9em;font-weight:600}
+#rk-pause ul{margin:.3em 0 0;padding-left:1.2em}
 #st-out.warn{background:var(--danger-weak);border:2px solid var(--danger)}
 
 /* キーワード */
@@ -1038,6 +1072,7 @@ body.playing.seeking{padding-bottom:12em}
 #rc .src{display:inline-block;font-size:.85em;font-weight:700;line-height:1.3;padding:0 .45em;margin-right:.45em;
  border-radius:.3em;border:1px solid;vertical-align:.05em}
 #rc .src.fm{color:var(--listen);border-color:var(--listen)}
+#rc .src.miss{background:var(--danger);border-color:var(--danger);color:#fff}
 #rc .src.rk{color:var(--primary);border-color:var(--primary)}
 #rc .pg{color:var(--listen);font-weight:600}
 #rc li.done .tt{color:var(--muted);font-weight:600}
@@ -1542,6 +1577,41 @@ LIVE_SECTION = r"""
 """
 
 
+# FM が録れていないとき・radiko 録音が止められたときの知らせ(ふだんは何も出ない)
+RADIKO_PAUSE = r"""<div id="rk-pause" role="status"></div>
+<script>(()=>{
+  const box=document.getElementById('rk-pause'), KEY='fmrecFmSeen';
+  const t=x=>+x.slice(4,6)+'/'+(+x.slice(6,8))+' '+x.slice(8,10)+':'+x.slice(10,12);
+  const d=x=>x?(+x.slice(5,7))+'/'+(+x.slice(8,10))+' '+x.slice(11,16):'';
+  const el=(n,s,c)=>{ const e=document.createElement(n); if(s) e.textContent=s; if(c) e.className=c; return e; };
+  const seen=()=>{ try{ return JSON.parse(localStorage.getItem(KEY))||[]; }catch(e){ return []; } };
+  const list=(head,a,f)=>{ const w=el('details'); w.append(el('summary',head+' '+a.length+'本'));
+    const u=el('ul'); for(const x of a.slice(0,20)) u.append(el('li',f(x)));
+    if(a.length>20) u.append(el('li','ほか '+(a.length-20)+'本')); w.append(u); return w; };
+  const load=async()=>{
+    let s; try{ const r=await fetch('api/radiko',{credentials:'include',cache:'no-store'}); if(!r.ok) return; s=await r.json(); }catch(e){ return; }
+    const no=new Set(seen()), miss=(s.miss||[]).filter(x=>!no.has(x.pid)), next=(s.nofm||[]).filter(x=>!no.has(x.pid));
+    box.textContent=''; box.classList.toggle('on',!!(s.paused||miss.length||next.length));
+    if(miss.length||next.length){
+      const w=el('div','','fm'), b=el('button','確認した','ok');
+      b.onclick=()=>{ try{ localStorage.setItem(KEY,JSON.stringify([...seen(),...miss,...next].map(x=>x.pid||x).slice(-300))); }catch(e){} load(); };
+      w.append(b);
+      if(miss.length){ w.append(el('b','FM が録れていない番組があります'));
+        const l=list('この7日で',miss,x=>t(x.start)+' '+x.title+'('+x.station+')… '+(x.kind==='none'?'FM なし':'FM は途中まで '+x.min+'/'+x.want+'分')+(x.radiko?'、radiko はあり':'、radiko もなし'));
+        l.open=miss.length<=3; w.append(l); }
+      if(next.length){ if(!miss.length) w.append(el('b','これから FM で録れない番組があります'));
+        const l=list(s.off?'録れない予定(radiko は使わない設定)':'受信機の空きがなく、radiko だけで録る予定',next,x=>t(x.start)+' '+x.title+'('+x.station+(s.off?'・'+x.why:'')+')'); l.open=next.length<=3; w.append(l); }
+      box.append(w);
+    }
+    if(!s.paused) return;
+    const w=el('div','','fm'); w.append(el('b','radiko 録音は停止中、FM のみ'));
+    w.append(el('div',d(s.paused)+' から。1日1回試し、録れるようになれば自動で戻ります。'+(s.last_probe&&s.last_probe!==s.paused?'(最後に試したのは '+d(s.last_probe)+')':'')));
+    if(s.lost&&s.lost.length){ const l=list('FM では録れない番組',s.lost,x=>t(x.start)+' '+x.title+'('+x.station+'・'+x.why+')'); l.open=true; w.append(l); }
+    box.append(w);
+  };
+  load(); document.addEventListener('visibilitychange',()=>{ if(!document.hidden) load(); });
+})();</script>"""
+
 GUIDE_SECTION = """
 <div id="gd-sts" role="tablist" aria-label="局"></div>
 <div id="gd-nowbox"><button id="gd-now" class="listen"></button><button id="gd-nowrk" class="listen2">radiko</button></div>
@@ -1797,12 +1867,14 @@ REC_SECTION = r"""
         title:t('title').replace(/\s*\d{4}年\d{2}月\d{2}日(\([^)]*\))?(\d{2}時\d{2}分)?\s*$/,'')||t('title'),
         st:v('subtitle'), pfm:v('author'), img:local(i('image')&&i('image').getAttribute('href')),
         how:/_radiko_/.test(id)?'radiko':/_FM[\d.]+MHz_/.test(id)?'FM':'', desc:ta.value};
+      // FM が録れなかった回の印(題名の頭の【FM…】)は、札にして出す
+      const mk=it.title.match(/^【(FM[^】]*)】/); it.miss=mk?mk[1]:''; if(mk) it.title=it.title.slice(mk[0].length);
       // 同じ回のもう片方の録音(フィードの fmrec:alt)
       it.alts=[...x.getElementsByTagNameNS(FNS,'alt')].map(a=>{ const g=a.getAttribute('guid')||'';
         return {id:g, url:local(a.getAttribute('url')), when:it.when, dur:a.getAttribute('duration')||'', title:it.title,
           st:it.st, pfm:it.pfm, img:local(a.getAttribute('art'))||it.img, desc:it.desc,
           how:/_radiko_/.test(g)?'radiko':/_FM[\d.]+MHz_/.test(g)?'FM':''}; }).filter(a=>a.url&&a.how&&a.how!==it.how);
-      it.key=norm([it.title,it.st,it.pfm,it.when,it.how].join(' '));
+      it.key=norm([it.miss,it.title,it.st,it.pfm,it.when,it.how].join(' '));
       return it; }).filter(it=>it.url);
   }
   // 全角と半角、大文字と小文字を区別せずに探す
@@ -1883,6 +1955,7 @@ REC_SECTION = r"""
         const nn=g.filter(x=>x.how===h).length;
         i1.appendChild(el('span','src '+(h==='radiko'?'rk':'fm'),h+'録音'+(nn>1?'('+nn+'分割)':''))); });
       i1.appendChild(document.createTextNode(it.st+(it.pfm?' / '+it.pfm:''))); lt.appendChild(i1);
+      const ms=g.map(x=>x.miss).find(v=>v); if(ms){ i1.insertBefore(el('span','src miss','⚠ '+ms),i1.firstChild); li.classList.add('miss'); }
       // FM と radiko の両方あるときは、長さはそれぞれのボタンの中に出す
       const s=el('span','in2',it.when+(g.length>1?'':' / '+hms(durSec(it.dur))));
       s.appendChild(el('span','pg')); lt.appendChild(s);
@@ -1983,6 +2056,7 @@ def write_index(out_dir, base_url, feed_title, main_feeds, station_feeds,
 <a href="#podcast" data-tab="podcast">Podcast<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="2.8" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg></a>
 </nav>
 </header>
+{RADIKO_PAUSE}
 
 <section class="tab" id="tab-guide">
 <script>window.fmrecLogos={logos_js};</script>
