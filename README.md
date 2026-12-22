@@ -194,7 +194,14 @@ nano keywords.txt      # 録りたい番組名
 
 ## ライセンス
 
-MIT License(Copyright (c) 2026 tomolab)。詳細は LICENSE を参照。個人利用を目的としたツールです。
+[PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0)
+(Copyright (c) 2026 tomolab)。正式な条件は LICENSE を参照してください。
+
+- 個人の趣味や学習など、**商用でない目的**なら、使うことも改造・再配布もできます(LICENSE の写しか URL と、著作権表示を付けてください)。
+- **商用で使うこと・売ることはできません。**
+- 無保証です。
+
+2026年12月22日より前に公開した版は MIT License でした。その版には、引き続き MIT License が適用されます。
 
 radiko の録音は個人利用の範囲で行ってください。録音物の再配布や商用提供は
 radiko の利用規約に抵触する可能性があります。
