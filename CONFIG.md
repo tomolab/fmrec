@@ -104,6 +104,7 @@
 | `RADIKO_METHOD` | `live`=放送をリアルタイム録音(既定)/`timefree`=常に放送後に取得 |
 | `RADIKO_RECORD` | `yes`(既定)/`no`=radiko では録らず、「radiko」で聴くボタンも出さない。番組表は radiko から取る。残っている radiko の予約は、始まる直前にやめる(取り直しは不要)。変えたら `./schedule_programs.py` を一度実行する |
 | `RADIKO_GUIDE` | `yes`(既定)/`no`=radiko の番組表を取りに行かず、自前の時間割だけで予約する。`RADIKO_RECORD="no"` と合わせると radiko なしで動く |
+| `DISK_WARN_GB` | 録音先の空きがこの値(GB)より少なくなったら、画面の上に知らせる。既定は `100`、`0`=知らせない。録音は自動では消さない |
 | `RADIKO_MAIL` / `RADIKO_PASSWORD` | ラジコプレミアム(エリアフリー)を使う場合のみ |
 
 役割の整理:

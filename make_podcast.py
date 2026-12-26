@@ -1662,8 +1662,11 @@ RADIKO_PAUSE = r"""<div id="rk-pause" role="status"></div>
   const load=async()=>{
     let s; try{ const r=await fetch('api/radiko',{credentials:'include',cache:'no-store'}); if(!r.ok) return; s=await r.json(); }catch(e){ return; }
     const no=new Set(seen()), miss=(s.miss||[]).filter(x=>!no.has(x.pid)), next=(s.nofm||[]).filter(x=>!no.has(x.pid));
-    const gd=s.guide;
-    box.textContent=''; box.classList.toggle('on',!!(s.paused||miss.length||next.length||gd));
+    const gd=s.guide, dk=s.disk;
+    box.textContent=''; box.classList.toggle('on',!!(s.paused||miss.length||next.length||gd||dk));
+    if(dk){ const w=el('div','','fm'); w.append(el('b','録音先の空きが少なくなっています'));
+      w.append(el('div','残り '+dk.free+'GB'+(dk.days===null?'':'(この2週間のペースで、あと約'+dk.days+'日分)')+'。いっぱいになると録音できません。要らないファイルを消すか、録音先を移してください。'));
+      box.append(w); }
     if(miss.length||next.length){
       const w=el('div','','fm'), b=el('button','確認した','ok');
       b.onclick=()=>{ try{ localStorage.setItem(KEY,JSON.stringify([...seen(),...miss,...next].map(x=>x.pid||x).slice(-300))); }catch(e){} load(); };

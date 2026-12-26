@@ -1001,6 +1001,37 @@ class RangeHandler(SimpleHTTPRequestHandler):
         except (Exception, SystemExit):
             return False
 
+    def _disk_low(self):
+        """録音先の空きが DISK_WARN_GB(既定100、0で知らせない)より少なければ
+        {"free": GB, "days": 今のペースであと何日か} を返す。足りていれば None"""
+        import shutil
+        try:
+            limit = float(load_conf(CONF_PATH).get("DISK_WARN_GB", "") or 100)
+        except (Exception, SystemExit):
+            limit = 100.0
+        try:
+            free = shutil.disk_usage(self.directory).free
+        except OSError:
+            return None
+        if free >= limit * 1024 ** 3:
+            return None
+        # この14日に録った量から、あと何日分かを見積もる(少ないときだけ数える)
+        since, size = time.time() - 14 * 86400, 0
+        try:
+            with os.scandir(self.directory) as it:
+                for e in it:
+                    if e.name.endswith((".m4a", ".mp3")):
+                        try:
+                            st = e.stat()
+                        except OSError:
+                            continue
+                        if st.st_mtime > since:
+                            size += st.st_size
+        except OSError:
+            pass
+        return {"free": round(free / 1024 ** 3, 1),
+                "days": int(free / (size / 14)) if size else None}
+
     def _radiko_state(self):
         """画面の上の知らせ: FM で録れていない番組(fm_watch.py)、これから
         FM で録れない番組、radiko 録音が止められていないか(radiko_guard.py)"""
@@ -1019,6 +1050,9 @@ class RangeHandler(SimpleHTTPRequestHandler):
                         if x.get("end", "") > week]}
         only = [x for x in read("radiko_only.json", [])
                 if x.get("end", "") > now.strftime(fmt)]
+        disk = self._disk_low()
+        if disk:
+            out["disk"] = disk
         gc = read("guide_cache.json", {})
         if gc.get("guide_ok") is False:
             src = list(gc.get("source", {}).values())
