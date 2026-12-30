@@ -167,6 +167,7 @@ radiko で聴くとき(`radiko_play.sh`)も、`LIVE_DIR`・`LIVE_KEEP`・`LIVE_M
 | `LIVE_MAX_MINUTES` | `120` | 1回に聴ける最長時間(分)。`0` で上限なし(録音の前と、誰も聴いていないときには止まる) |
 | `LIVE_MARGIN_SECONDS` | `60` | 次の予約の何秒前に止めるか |
 | `LIVE_IDLE_MINUTES` | `3` | 誰も聴いていない状態がこの分数続いたら止める(0 で止めない) |
+| `LIVE_LIST_SECONDS` | `4` | 局の一覧(M3U)から聴くとき、渡し始める前に溜める秒数。途切れるなら増やす(鳴り始めは遅くなる) |
 | `LISTEN_ONLY_TUNERS` | (なし) | 録音に使わず「聴く」専用にするチューナー番号。stations.conf の `tuner=N` で明示した局だけは録る |
 
 ---

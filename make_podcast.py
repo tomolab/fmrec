@@ -1690,6 +1690,29 @@ RADIKO_PAUSE = r"""<div id="rk-pause" role="status"></div>
   load(); document.addEventListener('visibilitychange',()=>{ if(!document.hidden) load(); });
 })();</script>"""
 
+# ほかのアプリ(VLC、Apple TV など)で聴くための、局の一覧の URL
+RADIO_SECTION = r"""
+<details class="howto" id="rdo"><summary>いまの放送をほかのアプリで聴く(VLC・Apple TV など)</summary>
+<p>下の URL を VLC の「ネットワークストリームを開く」に入れると、FM と radiko の局が一覧で出ます。選ぶと受信が始まり、数秒から8秒ほどで音が出ます。局名の後ろに (radiko) と付いた局は受信機を使わないので、録音中でも聴けます。</p>
+<p><code id="rdo-url" style="overflow-wrap:anywhere;user-select:all">読み込み中…</code></p>
+<p><button class="copy" id="rdo-copy" data-url="" hidden>URLをコピー</button></p>
+<p>番組表(XMLTV)の URL です。番組表に対応したアプリは、上の一覧から自動で読み込みます。出ないときだけ、アプリの番組表(EPG)の欄に入れてください。</p>
+<p><code id="rdo-gurl" style="overflow-wrap:anywhere;user-select:all"></code></p>
+<p><button class="copy" id="rdo-gcopy" data-url="" hidden>番組表のURLをコピー</button></p>
+<div id="rdo-tail" hidden><p>外出先で聴くとき(Tailscale)の URL です。聴く端末で Tailscale をオンにしておきます。家の中でも、Tailscale がオンならこの URL だけで使えます。番組表も一緒に出ます。</p>
+<p><code id="rdo-turl" style="overflow-wrap:anywhere;user-select:all"></code></p>
+<p><button class="copy" id="rdo-tcopy" data-url="">Tailscale用のURLをコピー</button></p></div>
+<p>使えるのは家の中のネットワークと、自分の Tailscale の端末だけです。URL には専用の鍵が入っているので、人に見せないでください。FM の局は、録音が始まるときは録音を優先して止まります。</p>
+</details>
+<script>(()=>{ const d=document.getElementById('rdo'), u=document.getElementById('rdo-url'), c=document.getElementById('rdo-copy');
+  d.addEventListener('toggle',async()=>{ if(!d.open||c.dataset.url) return;
+    try{ const r=await fetch('api/radio',{credentials:'include',cache:'no-store'}), j=await r.json(); if(!r.ok||!j.url) throw new Error(j.error||'HTTP '+r.status);
+      u.textContent=j.url; c.dataset.url=j.url; c.hidden=false;
+      const g=document.getElementById('rdo-gurl'), gc=document.getElementById('rdo-gcopy');
+      if(j.guide){ g.textContent=j.guide; gc.dataset.url=j.guide; gc.hidden=false; }
+      if(j.tail){ document.getElementById('rdo-turl').textContent=j.tail; document.getElementById('rdo-tcopy').dataset.url=j.tail; document.getElementById('rdo-tail').hidden=false; } }catch(e){ u.textContent='読み込めません: '+e.message; } }); })();</script>
+"""
+
 GUIDE_SECTION = """
 <div id="gd-sts" role="tablist" aria-label="局"></div>
 <div id="gd-nowbox"><button id="gd-now" class="listen"></button><button id="gd-nowrk" class="listen2">radiko</button></div>
@@ -2161,6 +2184,7 @@ def write_index(out_dir, base_url, feed_title, main_feeds, station_feeds,
 
 <section class="tab" id="tab-podcast">
 <p class="hint">「Podcastで購読」をタップすると純正Podcastアプリに登録されます。登録した番組が更新されない・開けないときは、「URLをコピー」で<code>https://</code> のURLをコピーし、Podcastアプリに直接貼り付けて登録してください(Mac: メニューの「ファイル」→「URLで番組をフォロー」/ iPhone: ライブラリ右上の「…」→「URLで番組をフォロー」)。「Podcastで購読」はアプリ側で<code>http://</code> に置き換えられることがあり、その場合は届きません。</p>
+{RADIO_SECTION}
 {section("まとめて聴く", main_feeds)}
 {section("キーワード別", keyword_feeds)}
 {section("番組別", sorted(program_feeds))}

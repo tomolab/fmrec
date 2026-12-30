@@ -260,6 +260,8 @@ PODCAST_AUTO_FEED="yes"
 #LIVE_MARGIN_SECONDS="60"
 # 誰も聴いていない(ページを閉じた等)状態がこの分数続いたら止める。0 で止めない
 #LIVE_IDLE_MINUTES="3"
+# VLC などで局の一覧(M3U)から聴くとき、渡し始める前に溜める秒数。途切れるなら増やす
+#LIVE_LIST_SECONDS="4"
 # 録音には使わず「聴く」専用にするチューナー。例: Airspy 2台で録音し、
 # radioSHARK(tuner2)は聴く専用: TUNER_TYPES="airspy airspy shark" なら
 #LISTEN_ONLY_TUNERS="2"
