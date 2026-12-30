@@ -1851,7 +1851,6 @@ GUIDE_SECTION = """
         if(canListen) btn('▶︎ 聴く','listen',()=>window.fmrecLivePlay(g.sid));
         if(canRk) btn('radiko','listen2',()=>window.fmrecLivePlay(g.sid,false,'radiko'));
         if((G.full||[]).indexOf(g.sid)>=0) btn('最初から','listen2',()=>window.fmrecLivePlay(g.sid,true));
-        if(canListen) ta.appendChild(el('br'));
         btn('録音停止','cancel',()=>{ if(confirm('「'+g.title+'」の録音('+rec.join(' と ')+
           ')をここで止めますか?\\nここまでの録音は残ります。この回の続きは録りません。')) post('api/record/stop',{pid:g.pid},'録音を止めています(1分ほどかかることがあります)…','録音を止めました'); });
       }else if(g.onair&&canListen){
@@ -1872,6 +1871,9 @@ GUIDE_SECTION = """
         btn('録音','',()=>act('add',g), noTf, noTf?'タイムフリー配信が無いため録れません':'');
         btn('毎週','sub',()=>weekly(g));
       }
+      // 3つ以上並ぶと番組名の列が狭くなるので、2つずつの段にする
+      const bs=ta.querySelectorAll('button');
+      if(bs.length>2) bs[1].after(el('br'));
       tr.appendChild(ta); tbl.appendChild(tr);
     });
   }

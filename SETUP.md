@@ -19,13 +19,13 @@ FM の受信機は **Airspy Mini** か **radioSHARK2** のどちらか1台があ
 
 ```mermaid
 flowchart TD
-    K["番組表・keywords.txt<br>manual.txt・stations.conf"] --> S["予約する<br>schedule_programs.py"]
+    K["番組表・keywords.txt<br>timetable.txt・manual.txt<br>stations.conf"] --> S["予約する<br>schedule_programs.py"]
     S --> AT["時刻に録音を起動<br>at / atd"]
     AT --> R["録音する<br>sdr_radio.sh(Airspy)<br>shark_radio.sh(radioSHARK2)<br>radiko_live.sh(radiko)<br>radiko_timefree.sh(放送後)"]
     R --> A["録音ファイル<br>OUTPUT_DIR に保存"]
     A --> P["フィードと画面を作る<br>make_podcast.py"]
     P --> V["配信・予約の画面・ライブ<br>podcast_server.py"]
-    V --> C["Podcast アプリ / ブラウザ"]
+    V --> C["聴く<br>Podcast アプリ / ブラウザ<br>VLC・Apple TV"]
 ```
 
 この順に用意していきます。受信機(1・3・4章)、予約と録音(5〜9章)、配信(10章)、
@@ -34,8 +34,8 @@ flowchart TD
 - **FM電波録音**: radioSHARK2(USBチューナー)または Airspy Mini(SDR、高音質)
 - **radiko録音**: ライブ(放送と同時)+タイムフリー(放送後取得)のハイブリッド
 - 両方を同じ番組で二重化でき(bothモード)、Podcast側で自動的に重複排除します
-- **ライブ再生**: 録音中の局や、空いているチューナーで受信した局をブラウザで聴けます
-  (USAGE.md 4章)
+- **ライブ再生**: 録音中の局や、空いているチューナーで受信した局、radiko の局を、ブラウザや
+  VLC・Apple TV のアプリで聴けます(USAGE.md 4章)
 
 ---
 

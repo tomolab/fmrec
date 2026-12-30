@@ -39,6 +39,9 @@ Linux(Ubuntu / Raspberry Pi)向け。個人利用を目的とした自作ツー�
 - **ライブで聴く** — 空いているチューナーで放送中の FM をブラウザで聴ける。録音中の番組は
   最初からも聴ける。予約の時刻が来ると録音が優先される。チューナーが空いていないときや
   FM の無い局は radiko で聴ける
+- **ほかのアプリで聴く** — VLC や Apple TV の IPTV アプリに URL を1つ登録すると、FM と radiko の
+  局の一覧・番組表・局のアイコンが出て、選ぶだけで放送中の音を聴ける(家の中と自分の Tailscale の端末だけ)
+- **時間割で録る** — 曜日・時間帯・局を決めて録れる。番組表が取れない日も録る
 - **録音を画面で聴く** — 録音済みの番組をフィード(番組・キーワード・局ごと)や検索で選び、
   ブラウザで再生できる。次は続きから鳴る
 - **ブラウザから操作** — 配信ページ(index.html)の番組表から1回だけ・毎週の録音予約や
@@ -54,7 +57,7 @@ Linux(Ubuntu / Raspberry Pi)向け。個人利用を目的とした自作ツー�
 flowchart LR
     subgraph X["① 予約する"]
         direction TB
-        A1["番組表を取得<br>radiko から7日分"] --> A2["録る番組を選ぶ<br>keywords / manual.txt"]
+        A1["番組表を取得<br>radiko から7日分"] --> A2["録る番組を選ぶ<br>キーワード・時間割"]
         A2 --> A3["受信機を割り当てる<br>stations.conf"]
         A3 --> A4["予約を入れる<br>schedule_programs.py"]
         A4 --> A5["時刻に録音を起動<br>at"]
@@ -68,10 +71,10 @@ flowchart LR
     end
     subgraph Z["③ ライブで聴く"]
         direction TB
-        C1["「聴く」を押す<br>index.html"] --> C2["FM の音を受け取る<br>録音中 / 空き受信機"]
+        C1["局を選ぶ<br>画面 / 局の一覧(M3U)"] --> C2["放送の音を受け取る<br>録音中 / 空き受信機 / radiko"]
         C2 --> C3["ライブ音声を作る<br>メモリ上"]
         C3 --> C4["配信する<br>podcast_server.py"]
-        C4 --> C5["聴く<br>ブラウザ"]
+        C4 --> C5["聴く<br>ブラウザ / VLC・Apple TV"]
     end
     X --> Y
     Y ~~~ Z
@@ -79,14 +82,15 @@ flowchart LR
 
 ①で予約した時刻になると②が始まります。③は聴きたいときにいつでも使えます。
 
-- **① 予約** — 毎朝5時に番組表を取得し、キーワードに当たる番組を予約します。番組表の画面で
-  「録音」「毎週」「取消」を押したときは、すぐに予約を更新します。
+- **① 予約** — 毎朝5時に番組表を取得し、キーワードに当たる番組と、時間割(曜日・時間帯・局)で
+  決めた枠を予約します。番組表の画面で「録音」「毎週」「取消」を押したときは、すぐに予約を更新します。
 - **② 録音と配信** — FM は `sdr_radio.sh`(Airspy)か `shark_radio.sh`(radioSHARK2)、radiko は
   `radiko_live.sh`(放送中)か `radiko_timefree.sh`(放送後のタイムフリー)で録ります。
   `both` の局は FM と radiko の両方で録ります。録音が終わるとフィードが更新され、FM と
   radiko の重複は1本にまとまります。
 - **③ ライブ** — 録音中の局は録音の音を分けて、録音していない局は空いているチューナーで
-  受信して流します。予約の時刻が来ると録音を優先します。
+  受信して流します。予約の時刻が来ると録音を優先します。radiko で聴くときは受信機を使いません。
+  VLC や Apple TV のアプリでは、局の一覧(M3U)と番組表(XMLTV)の URL を登録して聴きます。
 
 ---
 
@@ -99,7 +103,7 @@ flowchart LR
 | **SETUP.md** | インストールマニュアル(ゼロから配信開始まで、Airspy含む) |
 | **USAGE.md** | 日々の使い方(予約・番組表・ライブ・停止・録り直し・再生・Podcast) |
 | **CONFIG.md** | 設定ファイルの全項目と、変更の反映のしかた |
-| **PODCAST.md** | Podcast配信とスマホでの視聴、外出先からの視聴(Tailscale) |
+| **PODCAST.md** | Podcast配信とスマホでの視聴、外出先からの視聴(Tailscale)、URL の使い分け |
 | **TROUBLESHOOTING.md** | よくある問題と対処 |
 | systemd/INSTALL.md | systemdでの常駐化・自動実行の設定 |
 | **SDR.md** | Airspy Mini による高音質FM録音のセットアップ |
@@ -166,7 +170,7 @@ nano keywords.txt      # 録りたい番組名
 | `tuner_status.py` | チューナー使用状況の表示 |
 | `schedule_lib.py` | 台帳操作ヘルパー(stop_recording から使用) |
 | `make_podcast.py` | Podcast RSSフィード生成 |
-| `podcast_server.py` | Range対応・マルチスレッドHTTP配信サーバー |
+| `podcast_server.py` | 配信サーバー(録音・画面・ライブ・局の一覧と番組表) |
 | `make_stations.py` | stations.conf の雛形生成 |
 | `sdr_radio.sh` | SDR(Airspy Mini)によるFM録音(airspy-fmradion使用) |
 | `sdr_gaintest.sh` | SDRのゲイン設定を順に試して聴き比べる |
@@ -182,6 +186,7 @@ nano keywords.txt      # 録りたい番組名
 | `fmrec.conf` | 共通設定(要編集。`.example` からコピー) |
 | `stations.conf` | 受信局の定義(局ID・周波数・録音方式) |
 | `keywords.txt` | 録りたい番組・出演者のキーワード |
+| `timetable.txt` | 時間割で録る枠(曜日・時間帯・局)。画面から足したり消したりできる |
 | `manual.txt` | 1回だけの録音・取消(番組表のボタンが書く。自動生成) |
 
 ### その他
