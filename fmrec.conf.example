@@ -212,7 +212,7 @@ PODCAST_PORT="8080"
 #PODCAST_LOGIN_DAYS="90"
 # フィードのタイトル
 PODCAST_TITLE="わが家のラジオ録音"
-# スマホのホーム画面に追加したときのアイコンの名前
+# スマホのホーム画面に追加したときのアイコンの名前と、画面の見出し
 #PODCAST_APP_NAME="fmrec"
 # 局ごとの個別フィードも生成するか(yes/no)
 PODCAST_SPLIT_BY_STATION="yes"

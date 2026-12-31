@@ -335,16 +335,18 @@ RN1      -     ラジオNIKKEI1 radiko
 ```
 安住紳一郎
 JUNK
-オールナイトニッポン -MUSIC10 -GOLD
+オールナイトニッポン @LFR time=01:00-01:30 in=title
+ラジオ深夜便 -再放送
 きょうのニュース @JOAK-FM
 !放送休止
 ```
 
-- 1行1キーワード。番組名・出演者・番組内容に部分一致
+- 1行1キーワード。番組名・出演者・番組説明に部分一致。配信を始めたあとは、画面の「キーワード」タブでも編集できる
 - `@局ID` でその局だけ(NHKのR1/FMサイマル二重録音の回避に)
 - `in=title` で番組名だけを見る(`cast`=出演者、`desc`=番組説明)、`time=01:00-01:30` で始まる時刻を絞る
 - `-語` でその行の除外、`!語` の行は全キーワード共通の除外
 - 上の行ほど優先(チューナーが足りないとき)
+- 行の後ろに `# 説明` は書けない(説明も探す言葉になる)
 - 詳細は CONFIG.md
 
 ---
@@ -393,7 +395,7 @@ stations.conf の局IDを見直してください。
 ### 10-2. アイコン・局ロゴ・フィード
 
 ```bash
-./make_icons.py "<OUTPUT_DIR>"  # ラジオのアイコン一式(podcast*.png)
+./make_icons.py "<OUTPUT_DIR>"  # ロゴ一式(podcast*.png)
 ./fetch_logos.py                # 局ロゴを取得してアイコンに合成(logo_<局名>.png)
 ./make_podcast.py               # フィード生成(feed*.xml, index.html)
 ```
@@ -446,12 +448,12 @@ systemctl list-timers | grep fmrec
 
 | やりたいこと | コマンド |
 |---|---|
-| いまの状況を見る | `./tuner_status.py` |
-| 録音を止める | 番組表の「録音停止」か、`./stop_recording.sh`(一覧) / `stop_recording.sh 0` / `all` |
-| 1回だけ録る・取り消す | `index.html` の番組表 |
+| いまの状況を見る | `index.html` の「予約状況」か `./tuner_status.py` |
+| 録音を止める | 番組表か予約状況の「録音停止」か、`./stop_recording.sh`(一覧) / `stop_recording.sh 0` / `all` |
+| 1回だけ録る・取り消す | `index.html` の番組表(取消は「予約状況」でも) |
 | ライブで聴く | `index.html` の「放送中」 |
 | 録音を聴く | `index.html` の「再生」か Podcast アプリ |
-| キーワードを変えた | `./schedule_programs.py`(次回タイマーでも反映) |
+| キーワードを変える | `index.html` の「キーワード」で直し「保存して予約を更新」。ファイルを直したら `./schedule_programs.py`(次回タイマーでも反映) |
 | 予約を全部作り直す | `./schedule_programs.py --reset` |
 | 局ロゴを取り直す | `./fetch_logos.py && ./make_podcast.py` |
 

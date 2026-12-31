@@ -13,11 +13,16 @@ Linux(Ubuntu / Raspberry Pi)向け。個人利用を目的とした自作ツー�
 
 <img align="top" src="images/guide.png" width="250" alt="番組表から予約"> <img align="top" src="images/live.png" width="250" alt="ライブで聴く"> <img align="top" src="images/play.png" width="250" alt="録音を選んで再生">
 
-番組表からの予約、放送中の番組、録音の再生(画面は架空の局と番組を入れた見本)
+<img align="top" src="images/keywords.png" width="250" alt="録りたい番組のキーワード"> <img align="top" src="images/keyword-edit.png" width="250" alt="キーワードに条件を付ける"> <img align="top" src="images/status.png" width="250" alt="録音と予約の状況">
+
+上: 番組表からの予約、放送中の番組、録音の再生。下: キーワード、その条件、録音と予約の状況
+(画面は架空の局と番組を入れた見本)
 
 ## 主な機能
 
 - **番組表検索と自動予約** — キーワードにマッチする番組を`at`で自動予約
+- **キーワードごとの条件** — 局、始まる時刻、除く言葉、1日1回だけ、探すところ(番組名・出演者・
+  番組説明)を組み合わせられる。画面ではボタンで選び、消さずに休止もできる
 - **2系統の録音** — FM電波録音(Airspy Mini / radioSHARK2)と、radikoによる録音
   (電波が届かない局や二重化のバックアップに)
 - **SDRによる高音質FM録音** — Airspy Mini + airspy-fmradion でステレオ・高音質に録音。
@@ -47,9 +52,9 @@ Linux(Ubuntu / Raspberry Pi)向け。個人利用を目的とした自作ツー�
 - **録音を画面で聴く** — 録音済みの番組をフィード(番組・キーワード・局ごと)や検索で選び、
   ブラウザで再生できる。次は続きから鳴る
 - **ブラウザから操作** — 配信ページ(index.html)の番組表から1回だけ・毎週の録音予約や
-  取り消し、録音の停止、キーワード編集・予約と録音状況の確認・フィード再生成ができる。スマホの
-  ホーム画面に追加すると、アプリのように使える。予約された理由
-  (どのキーワードに当たったか)も表示
+  取り消し、録音の停止、キーワードの編集、フィードの再生成ができる。予約状況の画面には、録音中の
+  番組、受信機の空き、日ごとの予約、予約された理由(どのキーワードに当たったか)、録音の失敗が
+  出て、その場で取消もできる。スマホのホーム画面に追加すると、アプリのように使える
 
 ---
 
@@ -85,7 +90,8 @@ flowchart LR
 ①で予約した時刻になると②が始まります。③は聴きたいときにいつでも使えます。
 
 - **① 予約** — 毎朝5時に番組表を取得し、キーワードに当たる番組と、時間割(曜日・時間帯・局)で
-  決めた枠を予約します。番組表の画面で「録音」「毎週」「取消」を押したときは、すぐに予約を更新します。
+  決めた枠を予約します。画面で「録音」「毎週」「取消」や、キーワードの「保存して予約を更新」を
+  押したときは、すぐに予約を更新します。
 - **② 録音と配信** — FM は `sdr_radio.sh`(Airspy)か `shark_radio.sh`(radioSHARK2)、radiko は
   `radiko_live.sh`(放送中)か `radiko_timefree.sh`(放送後のタイムフリー)で録ります。
   `both` の局は FM と radiko の両方で録ります。録音が終わるとフィードが更新され、FM と
@@ -169,15 +175,15 @@ nano keywords.txt      # 録りたい番組名
 | `fm_watch.py` | FM の録音が本当に録れたかを確かめる(画面の知らせと、Podcast の題名の印に使う) |
 | `timetable.py` | 自前の時間割。番組表が取れない日の予約と、曜日・時間帯・局で決めた枠 |
 | `stop_recording.sh` | 録音の停止(FM/radiko) |
-| `tuner_status.py` | チューナー使用状況の表示 |
+| `tuner_status.py` | 録音・予約・チューナーの状況の表示(`--json` で予約状況タブ用のデータ) |
 | `schedule_lib.py` | 台帳操作ヘルパー(stop_recording から使用) |
-| `make_podcast.py` | Podcast RSSフィード生成 |
+| `make_podcast.py` | Podcast のフィードと、画面(index.html)の生成 |
 | `podcast_server.py` | 配信サーバー(録音・画面・ライブ・局の一覧と番組表) |
 | `make_stations.py` | stations.conf の雛形生成 |
 | `sdr_radio.sh` | SDR(Airspy Mini)によるFM録音(airspy-fmradion使用) |
 | `sdr_gaintest.sh` | SDRのゲイン設定を順に試して聴き比べる |
 | `sdr_usbreset.py` | Airspy を USB リセット(ハング時の自動復旧に使用) |
-| `make_icons.py` | Podcastアイコン(ラジオ画像)の生成 |
+| `make_icons.py` | ロゴ(アプリと Podcast のアイコン、局別アイコンの土台)の生成 |
 | `keyword_icon.py` | キーワード別フィードのアイコン生成(make_podcast.py から使用) |
 | `fetch_logos.py` | radikoから局ロゴを取得(局別フィードのアイコン用) |
 
@@ -187,9 +193,9 @@ nano keywords.txt      # 録りたい番組名
 |---|---|
 | `fmrec.conf` | 共通設定(要編集。`.example` からコピー) |
 | `stations.conf` | 受信局の定義(局ID・周波数・録音方式) |
-| `keywords.txt` | 録りたい番組・出演者のキーワード |
+| `keywords.txt` | 録りたい番組・出演者のキーワードと条件。画面から編集できる |
 | `timetable.txt` | 時間割で録る枠(曜日・時間帯・局)。画面から足したり消したりできる |
-| `manual.txt` | 1回だけの録音・取消(番組表のボタンが書く。自動生成) |
+| `manual.txt` | 1回だけの録音・取消(番組表と予約状況のボタンが書く。自動生成) |
 
 ### その他
 
