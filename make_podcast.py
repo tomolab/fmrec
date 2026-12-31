@@ -335,11 +335,11 @@ def dedup_fm_priority(files_meta):
 
 def load_keyword_feeds(path, stations_path):
     """keywords.txt を読み、キーワード別フィード用の定義を返す。
-    schedule_programs.py と同じ書式(@局 / -除外 / !共通除外 / time=)を解釈する。
+    schedule_programs.py と同じ書式(@局 / -除外 / !共通除外 / time= / in=)を解釈する。
     once は予約時の重複回避なのでフィードでは無視。
     追加トークン: nofeed=この行のフィードを作らない(feed は旧版互換で無視)。
     戻り値: (defs, global_nots)
-      defs: [dict(kw, stations(set|None), nots, times, force, suppress), ...]
+      defs: [dict(kw, stations(set|None), nots, times, fields, force, suppress), ...]
     @局 は局ID・局名のどちらでも書けるので、stations.conf から ID→局名 を引いて
     録音ファイルの局名(album)と照合できるようにする。"""
     defs, global_nots = [], []
@@ -360,6 +360,7 @@ def load_keyword_feeds(path, stations_path):
                 global_nots.append(line[1:].strip())
             continue
         stations, nots, times, parts = None, [], [], []
+        fields = ("title", "cast", "desc")
         force = suppress = False
         for tok in line.split():
             low = tok.lower()
@@ -379,6 +380,12 @@ def load_keyword_feeds(path, stations_path):
                 force = True
             elif low == "nofeed":
                 suppress = True
+            elif low.startswith("in="):
+                # 当てる欄(番組名 / 出演者 / 番組説明)。知らない名前があれば無視
+                names = {x.strip() for x in low[3:].split(",") if x.strip()}
+                if names and names <= {"title", "cast", "desc"}:
+                    fields = tuple(x for x in ("title", "cast", "desc")
+                                   if x in names)
             elif low.startswith("time="):
                 for rng in tok[5:].split(","):
                     mm = re.fullmatch(r"(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})",
@@ -392,16 +399,17 @@ def load_keyword_feeds(path, stations_path):
         kw = " ".join(parts).strip()
         if kw:
             defs.append({"kw": kw, "stations": stations, "nots": nots,
-                         "times": times, "force": force,
+                         "times": times, "fields": fields, "force": force,
                          "suppress": suppress})
     return defs, global_nots
 
 
-def keyword_hit(d, global_nots, text, station, air):
+def keyword_hit(d, global_nots, info, station, air):
     """1エピソードがキーワード定義 d にマッチするか。
-    text: タイトル・出演者・番組説明を連結したもの。air: 放送開始(datetime|None)"""
-    if any(ng in text for ng in global_nots):
+    info: {"title": 番組名, "cast": 出演者, "desc": 番組説明}。air: 放送開始(datetime|None)"""
+    if any(ng in " ".join(info.values()) for ng in global_nots):
         return False
+    text = " ".join(info[x] for x in d["fields"])
     if d["stations"] is not None and station not in d["stations"]:
         return False
     if d["kw"] not in text:
@@ -743,7 +751,9 @@ def main():
         defs, gnots = load_keyword_feeds(kw_path, st_path)
         texts = []
         for p, meta in files_meta:
-            texts.append((f"{meta['title']} {meta['artist']} {meta['comment']}",
+            texts.append(({"title": meta["title"] or "",
+                           "cast": meta["artist"] or "",
+                           "desc": meta["comment"] or ""},
                           meta["album"] or "", parse_air_datetime(p.name)))
         for d in defs:
             if d["suppress"]:
@@ -2008,7 +2018,7 @@ GUIDE_SECTION = """
 # あり、カードはそれを読み書きするだけ。触っていない行は書いてあるとおりに残す
 KEYWORD_SECTION = r"""<h2 class="hd">録音キーワード<button type="button" id="kw-upd" class="reload">↻ 予約を更新</button></h2>
 <div id="kw-box">
-<p class="hint">番組名・出演者・番組内容のどれかに入っていれば録ります。上にあるものほど優先です。</p>
+<p class="hint">番組名・出演者・番組説明のどれかに入っていれば録ります(探すところは選べます)。上にあるものほど優先です。</p>
 <div class="kw-add"><input type="text" id="kw-new" placeholder="番組名・出演者" aria-label="足すキーワード" autocomplete="off" enterkeyhint="done"><button type="button" id="kw-addb">追加</button></div>
 <div id="kw-msg" class="msg" role="status"></div>
 <div id="kw-list" class="st-box"></div>
@@ -2019,7 +2029,7 @@ KEYWORD_SECTION = r"""<h2 class="hd">録音キーワード<button type="button" 
 <div id="kw-bar"><b>未保存</b><button type="button" class="s" id="kw-undo">元に戻す</button><button type="button" id="kw-sched">保存して予約を更新</button></div>
 <details id="kw-res" hidden><summary>予約の更新の結果を見る</summary><pre id="kw-out" class="term"></pre></details>
 <details id="kw-raw"><summary>文字でまとめて編集</summary>
-<p class="hint">1行に1つ。<code>@局ID</code> で局を限定、<code>-語</code> で除外、<code>once</code> で1日1回、<code>time=06:00-07:00</code> で時間帯、<code>nofeed</code> で専用の Podcast を作らない。行頭の <code>!</code> は録らない言葉、<code>#</code> はメモ(すぐ後ろに語を続けると休止中のキーワード)。</p>
+<p class="hint">1行に1つ。<code>@局ID</code> で局を限定、<code>-語</code> で除外、<code>once</code> で1日1回、<code>time=06:00-07:00</code> で始まる時刻、<code>in=title</code> で番組名だけを見る(<code>title</code>=番組名、<code>cast</code>=出演者、<code>desc</code>=番組説明。<code>in=title,cast</code> のように並べられます)、<code>nofeed</code> で専用の Podcast を作らない。行頭の <code>!</code> は録らない言葉、<code>#</code> はメモ(すぐ後ろに語を続けると休止中のキーワード)。</p>
 <textarea id="kw" rows="14" spellcheck="false" placeholder="読み込み中…"></textarea>
 <div class="btns"><button type="button" id="kw-save">保存だけする</button></div>
 <p class="hint">「保存だけ」のときは、次の予約の更新(毎朝)で反映します。</p>
@@ -2031,22 +2041,24 @@ KEYWORD_SECTION = r"""<h2 class="hd">録音キーワード<button type="button" 
   const el=(n,c,t)=>{ const e=document.createElement(n); if(c) e.className=c; if(t!==undefined) e.textContent=t; if(n==='button') e.type='button'; return e; };
   const say=(t,err)=>{ msg.textContent=t; msg.className='msg '+(err?'err':'ok'); };
   const lines=()=>ta.value.split('\n'), dirty=()=>ta.value!==ta.defaultValue;
+  const FS=['title','cast','desc'], FN={title:'番組名',cast:'出演者',desc:'番組説明'}, isAll=k=>k.fs.length===3;
   const RNG=/^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})$/, p2=n=>('0'+n).slice(-2);
   // 1行を読む(schedule_programs.py の load_keywords と同じ決まり)。キーワードでなければ null
   function parse(l){ l=l.trim(); let off=false;
     if(/^#[^\s#]/.test(l)){ off=true; l=l.slice(1); }
     if(!l||l[0]==='#'||l[0]==='!') return null;
-    const k={off:off,sids:[],nots:[],once:false,nofeed:false,times:[],bad:[]}, w=[];
+    const k={off:off,sids:[],nots:[],once:false,nofeed:false,times:[],fs:FS,bad:[]}, w=[];
     l.split(/\s+/).forEach(t=>{ const o=t.toLowerCase();
       if(t[0]==='@'&&t.length>1) k.sids=t.slice(1).split(',').map(x=>x.trim()).filter(Boolean);
       else if(t[0]==='-'&&t.length>1) k.nots.push(t.slice(1));
       else if(o==='once') k.once=true; else if(o==='nofeed') k.nofeed=true; else if(o==='feed') return;
+      else if(o.startsWith('in=')){ const a=o.slice(3).split(',').map(x=>x.trim()).filter(Boolean); if(a.length&&a.every(x=>FN[x])) k.fs=FS.filter(x=>a.includes(x)); else k.bad.push(t); }
       else if(o.startsWith('time=')) t.slice(5).split(',').forEach(r=>{ const m=RNG.exec(r.trim()); if(m) k.times.push(p2(m[1]%24)+':'+m[2]+'-'+p2(m[3]%24)+':'+m[4]); else k.bad.push(r); });
       else w.push(t); });
     k.kw=w.join(' '); return k.kw?k:null; }
-  const build=k=>(k.off?'#':'')+k.kw+(k.sids.length?' @'+k.sids.join(','):'')+k.nots.map(x=>' -'+x).join('')+(k.once?' once':'')+(k.times.length?' time='+k.times.join(','):'')+(k.nofeed?' nofeed':'');
+  const build=k=>(k.off?'#':'')+k.kw+(k.sids.length?' @'+k.sids.join(','):'')+k.nots.map(x=>' -'+x).join('')+(k.once?' once':'')+(k.times.length?' time='+k.times.join(','):'')+(isAll(k)?'':' in='+k.fs.join(','))+(k.nofeed?' nofeed':'');
   // 予約の理由に書かれる形(match_reason と同じ)
-  const label=k=>k.kw+(k.sids.length?' @'+[...new Set(k.sids)].sort().join(','):'')+k.nots.map(x=>' -'+x).join('')+(k.once?' once':'')+(k.times.length?' time='+k.times.join(','):'');
+  const label=k=>k.kw+(k.sids.length?' @'+[...new Set(k.sids)].sort().join(','):'')+k.nots.map(x=>' -'+x).join('')+(k.once?' once':'')+(k.times.length?' time='+k.times.join(','):'')+(isAll(k)?'':' in='+k.fs.join(','));
   const stn=()=>(window.fmrecStatus||{}).stations||{};
   function hits(k){ const D=window.fmrecStatus; if(!D) return null; const n=label(k); return D.items.filter(x=>x.parts.some(p=>p.why&&p.why.kw===n)); }
   const when=s=>(+s.slice(4,6))+'/'+(+s.slice(6,8))+'('+WD[new Date(+s.slice(0,4),+s.slice(4,6)-1,+s.slice(6,8)).getDay()]+') '+s.slice(8,10)+':'+s.slice(10,12);
@@ -2056,8 +2068,8 @@ KEYWORD_SECTION = r"""<h2 class="hd">録音キーワード<button type="button" 
     const h=el('button','kw-h'); h.setAttribute('aria-expanded',cur===i);
     h.append(el('span','no',k.off?'休':no)); const b=el('span','bd1'); b.append(el('span','wd',k.kw));
     const g=el('span','kw-tg'), t=(x,c)=>g.append(el('span','t '+(c||''),x));
-    k.sids.forEach(x=>t((stn()[x]||x)+' だけ')); if(k.once) t('1日1回'); k.times.forEach(x=>t(x.replace('-','〜')+' に開始')); if(k.nofeed) t('専用 Podcast なし');
-    k.nots.forEach(x=>t('「'+x+'」を除く','x')); k.bad.forEach(x=>t('時間の書き方が違います: '+x,'x')); b.append(g);
+    if(!isAll(k)) t(k.fs.map(x=>FN[x]).join('と')+'だけ見る'); k.sids.forEach(x=>t((stn()[x]||x)+' だけ')); if(k.once) t('1日1回'); k.times.forEach(x=>t(x.replace('-','〜')+' に開始')); if(k.nofeed) t('専用 Podcast なし');
+    k.nots.forEach(x=>t('「'+x+'」を除く','x')); k.bad.forEach(x=>t('書き方が違います: '+x,'x')); b.append(g);
     const f=k.off?null:hits(k); if(f&&f.length) b.append(el('span','nx','次は '+when(f[0].start)+' '+f[0].title));
     h.append(b); if(k.off) h.append(el('span','ct z','休止中')); else if(f) h.append(el('span','ct'+(f.length?'':' z'),f.length?'予約 '+f.length+'件':'予約なし'));
     h.onclick=()=>{ cur=cur===i?-1:i; draw(); };
@@ -2067,8 +2079,11 @@ KEYWORD_SECTION = r"""<h2 class="hd">録音キーワード<button type="button" 
     const save=()=>{ const a=lines(); a[i]=build(k); put(a); c.replaceChild(head(k,no,i),c.firstChild); };
     const txt=(v,ph,nm)=>{ const e=el('input'); e.type='text'; e.value=v; e.placeholder=ph; e.setAttribute('aria-label',nm); e.autocomplete='off'; return e; };
     const w=txt(k.kw,'','キーワード');
-    w.oninput=()=>{ const v=w.value.replace(/^[#!\s]+/,'').split(/\s+/).filter(x=>x&&!/^[@-]./.test(x)&&!/^(once|feed|nofeed|time=.*)$/i.test(x)).join(' '); if(v){ k.kw=v; save(); } };
+    w.oninput=()=>{ const v=w.value.replace(/^[#!\s]+/,'').split(/\s+/).filter(x=>x&&!/^[@-]./.test(x)&&!/^(once|feed|nofeed|time=.*|in=.*)$/i.test(x)).join(' '); if(v){ k.kw=v; save(); } };
     fld('キーワード',w);
+    const fs=el('div','kw-sts'), pf=()=>{ fs.textContent=''; FS.forEach(x=>{ const b=el('button',k.fs.includes(x)?'on':'',FN[x]); b.setAttribute('aria-pressed',k.fs.includes(x));
+      b.onclick=()=>{ const a=FS.filter(y=>y===x?!k.fs.includes(x):k.fs.includes(y)); if(!a.length) return say('どれか1つは選んでください',true); k.fs=a; k.bad=[]; save(); pf(); }; fs.append(b); }); };
+    pf(); fld('探すところ(除く言葉も、ここで選んだ所だけを見ます)',fs);
     const s=el('div','kw-sts'), S=stn(), ids=[...new Set(Object.keys(S).concat(k.sids))];
     const paint=()=>{ s.textContent=''; const all=el('button',k.sids.length?'':'on','全部の局'); all.onclick=()=>{ k.sids=[]; save(); paint(); }; s.append(all);
       ids.forEach(x=>{ const b=el('button',k.sids.includes(x)?'on':'',S[x]||x); b.onclick=()=>{ k.sids=k.sids.includes(x)?k.sids.filter(y=>y!==x):k.sids.concat(x); save(); paint(); }; s.append(b); }); };

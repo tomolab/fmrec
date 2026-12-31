@@ -149,6 +149,24 @@ def load_stations(path):
     return stations
 
 
+# キーワードを当てるところ(in=)。書かなければ3つとも見る
+KW_FIELDS = ("title", "cast", "desc")      # 番組名 / 出演者 / 番組説明
+
+
+def kw_fields(tok):
+    """「in=title,cast」を KW_FIELDS の順の組にする。知らない名前があれば None"""
+    names = {x.strip().lower() for x in tok[3:].split(",") if x.strip()}
+    if not names or not names <= set(KW_FIELDS):
+        return None
+    return tuple(x for x in KW_FIELDS if x in names)
+
+
+def kw_text(fields, title, pfm, desc):
+    """キーワードと除外語を探す文。fields に無い欄は入れない"""
+    v = {"title": title, "cast": pfm, "desc": desc}
+    return " ".join(v[x] for x in fields)
+
+
 def load_keywords(path):
     """keywords.txt を読む。書式:
       きょうのニュース @JOAK-FM        ← JOAK-FM の番組だけにマッチ
@@ -157,12 +175,13 @@ def load_keywords(path):
       !放送休止                         ← 全キーワード共通の除外(グローバルNOT)
       基礎英語 once                     ← 同じ放送日に複数回あれば最初の1回だけ
       基礎英語 time=06:00-07:00        ← 開始時刻がこの時間帯の放送だけ
+      武田砂鉄 in=title,cast           ← 番組名と出演者だけを見る(-除外語も同じ欄だけ)
       武田砂鉄 feed / ... nofeed       ← キーワード別Podcastフィードの強制作成/抑止
                                          (make_podcast.py用。予約には影響しない)
       JUNK                              ← 全局対象(従来通り)
     戻り値: (keywords, global_nots)
       keywords: [(キーワード, 局指定set or None, 除外語list, once,
-                  時間帯list[(開始分, 終了分)]), ...]
+                  時間帯list[(開始分, 終了分)], 当てる欄(KW_FIELDS の組)), ...]
       global_nots: [除外語, ...]
     マッチ・除外ともタイトル・出演者(pfm)・番組内容(desc)への部分一致。"""
     if not path.exists():
@@ -185,6 +204,7 @@ def load_keywords(path):
         nots = []
         once = False
         times = []
+        fields = KW_FIELDS
         kw_parts = []
         for tok in line.split():
             if tok.startswith("@") and len(tok) > 1:
@@ -200,6 +220,14 @@ def load_keywords(path):
                 # 1日1回: 同じタイトルの番組が同じ放送日に複数回ある(再放送)
                 # 場合、最初の1回だけ予約する
                 once = True
+            elif tok.lower().startswith("in="):
+                # 当てる欄の指定: in=title / in=title,cast など
+                got = kw_fields(tok)
+                if got:
+                    fields = got
+                else:
+                    print(f"警告: in指定が不正のため無視: {tok} ({line})",
+                          file=sys.stderr)
             elif tok.lower().startswith("time="):
                 # 時間帯指定: 番組の開始時刻がこの範囲に入るものだけ。
                 # time=06:00-07:00 / 深夜またぎ time=23:00-01:00 /
@@ -217,7 +245,7 @@ def load_keywords(path):
                 kw_parts.append(tok)
         kw = " ".join(kw_parts).strip()
         if kw:
-            keywords.append((kw, stations, nots, once, times))
+            keywords.append((kw, stations, nots, once, times, fields))
     return keywords, global_nots
 
 
@@ -287,7 +315,7 @@ def suggest_keyword(title):
         s = max(re.split(r"\s+", s), key=len)
     parts = [p for p in s.split() if not p.startswith(("-", "@", "!"))
              and p.lower() not in ("once", "feed", "nofeed")
-             and not p.lower().startswith("time=")]
+             and not p.lower().startswith(("time=", "in="))]
     return " ".join(parts) or title.strip()
 
 
@@ -371,7 +399,7 @@ def match_reason(kw_entry, title, pfm, desc):
     """どのキーワードの、どの欄に当たったか(予約された理由の表示用)。
     戻り値: {"kw": キーワード行の要約, "where": 番組名/出演者/番組説明,
              "snip": 番組説明に当たったときの前後の文}"""
-    kw, kw_stations, kw_nots, kw_once, kw_times = kw_entry
+    kw, kw_stations, kw_nots, kw_once, kw_times, kw_in = kw_entry
     label = kw
     if kw_stations:
         label += " @" + ",".join(sorted(kw_stations))
@@ -382,9 +410,11 @@ def match_reason(kw_entry, title, pfm, desc):
         label += " time=" + ",".join(
             f"{s // 60:02d}:{s % 60:02d}-{e // 60:02d}:{e % 60:02d}"
             for s, e in kw_times)
-    if kw in title:
+    if kw_in != KW_FIELDS:
+        label += " in=" + ",".join(kw_in)
+    if "title" in kw_in and kw in title:
         return {"kw": label, "where": "番組名"}
-    if kw in pfm:
+    if "cast" in kw_in and kw in pfm:
         return {"kw": label, "where": "出演者"}
     flat = re.sub(r"<[^>]+>", " ", desc)
     flat = re.sub(r"\s+", " ", flat)
@@ -449,14 +479,17 @@ def collect_matches(root, stations, keywords, global_nots=(), now=None,
             if forced:
                 hit, priority = True, -1
             for idx, (kw, kw_stations, kw_nots, kw_once,
-                      kw_times) in enumerate(keywords if not forced else ()):
+                      kw_times, kw_in) in enumerate(keywords if not forced else ()):
                 if kw_stations is not None \
                         and sid not in kw_stations \
                         and station_name not in kw_stations:
                     continue
-                if kw not in text:
+                # 当てる欄を選んであれば、除外語も同じ欄だけで調べる
+                kt = (text if kw_in == KW_FIELDS
+                      else kw_text(kw_in, title, pfm, desc))
+                if kw not in kt:
                     continue
-                if any(ng in text for ng in kw_nots):
+                if any(ng in kt for ng in kw_nots):
                     continue
                 if kw_times and start_min is not None:
                     # 開始時刻がいずれかの時間帯に入るか(またぎ対応)
