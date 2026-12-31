@@ -194,9 +194,14 @@ class RangeHandler(SimpleHTTPRequestHandler):
                 self._json(500, {"error": "tuner_status.py が見つかりません"})
                 return True
             try:
-                r = subprocess.run([sys.executable, self.status_script],
+                r = subprocess.run([sys.executable, self.status_script,
+                                    "--json"],
                                    capture_output=True, text=True, timeout=60)
-                self._json(200, {"text": (r.stdout + r.stderr).strip()})
+                try:
+                    res = json.loads(r.stdout)
+                except ValueError:      # 古い tuner_status.py など。文字だけ返す
+                    res = {"text": (r.stdout + r.stderr).strip()}
+                self._json(200, res)
             except subprocess.TimeoutExpired:
                 self._json(504, {"error": "タイムアウト"})
             return True
@@ -961,7 +966,10 @@ class RangeHandler(SimpleHTTPRequestHandler):
                 # 番号が 0 から始まると VLC が鳴らせない(3.0 で確認)
                 "off": 1000, "max": -1, "gaps": [], "retry": 0.0}
 
-    RADIO_BURST = 6     # 最初にまとめて渡す量(2秒の区切りの数)
+    # すでに受信中の radiko を開いたとき、最初にまとめて渡す量(2秒の区切りの数)。radiko は
+    # 音が約5秒ずつまとまって届くので多めに要る。FM は少しずつ届くので、溜める量
+    # (LIVE_LIST_SECONDS)だけにして、放送からの遅れを小さくする
+    RADIO_BURST = 6
     RADIO_FIRST = 5     # HLS のとき、これだけ溜まったら渡し始める
 
     def _radio_log(self, s, what):
@@ -1027,7 +1035,8 @@ class RangeHandler(SimpleHTTPRequestHandler):
                         continue
                     # 途中で受信が替わったときは、新しい受信の頭から続ける
                     cur = (segs[0] if sent
-                           else segs[-max(self.RADIO_BURST, need):][0])
+                           else segs[-(max(self.RADIO_BURST, need)
+                                       if sid.startswith("rk-") else need):][0])
                 todo = [q for q in segs if q >= cur]
                 if not todo:
                     if now - lost > 25:      # 音が増えない

@@ -882,7 +882,8 @@ code{background:var(--code-bg);color:var(--text);padding:0 .3em;border-radius:.2
 /* 上部のタブ */
 header.top{position:sticky;top:0;z-index:10;background:var(--bg);margin:0 -1.1em;
  padding:calc(.5em + env(safe-area-inset-top)) 1.1em 0;border-bottom:1px solid var(--line)}
-header.top h1{margin:.15em 0 .25em}
+header.top h1{margin:.1875rem 0 .3125rem;height:2.125rem;display:flex;align-items:center;gap:.4em;font-size:1.45em;font-weight:800;letter-spacing:-.02em;line-height:1.3}
+header.top h1 img{width:2rem;height:2rem;border-radius:.45rem;flex:none}
 nav.tabs{display:flex}
 nav.tabs a{flex:1;text-align:center;padding:.55em .05em;text-decoration:none;color:var(--muted);
  font-size:.88em;border-bottom:3px solid transparent;white-space:nowrap}
@@ -930,6 +931,43 @@ details.howto{font-size:.85em;color:var(--muted);margin:.2em 0 .6em}
 details.howto summary{cursor:pointer;color:var(--primary);font-weight:600}
 
 /* 予約状況 */
+#st-msg:empty{display:none}
+#st-sum{color:var(--muted);font-size:.9em;margin:.2em 0 .7em}
+#st-new h3{font-size:.95em;margin:1.3em 0 .45em}
+.st-box{background:var(--card);border:1px solid var(--line);border-radius:.6em;overflow:hidden}
+.st-warn{background:var(--danger-weak);border:1px solid var(--danger);border-radius:.6em;padding:.6em .8em;margin:0 0 .7em;font-size:.9em}
+.st-warn b{color:var(--danger)} .st-warn div{overflow-wrap:anywhere}
+.st-now{border-color:var(--danger);padding:.7em .8em;margin-bottom:.6em}
+.st-now .hd1{display:flex;align-items:center;gap:.5em;flex-wrap:wrap;font-size:.85em}
+.st-now .left{margin-left:auto} .st-now .st-mt{font-size:.85em;margin:.2em 0 .3em;font-variant-numeric:tabular-nums}
+.st-now .ti{font-weight:700;margin:.3em 0;line-height:1.45;overflow-wrap:anywhere}
+.st-bar{height:5px;border-radius:3px;background:var(--line);overflow:hidden} .st-bar i{display:block;height:100%;background:var(--danger)}
+.st-tn{display:flex;gap:.7em;align-items:baseline;padding:.5em .8em;border-bottom:1px solid var(--line2);font-size:.9em}
+.st-tn:last-child{border-bottom:0} .st-tn .nm{font-weight:600;flex:none;width:6.2em}
+.st-tn .v{flex:1;min-width:0;color:var(--muted)} .st-tn .v small{display:block}
+.st-tn .v b{color:var(--ok);font-weight:600} .st-tn .v b.r{color:var(--danger)}
+details.st-day{margin-top:.6em}
+details.st-day summary{cursor:pointer;padding:.55em .8em;font-weight:700}
+details.st-day summary span{color:var(--muted);font-weight:500;font-size:.85em;margin-left:.6em}
+.st-it{display:flex;gap:.7em;padding:.6em .8em;border-top:1px solid var(--line2);align-items:flex-start}
+.st-it .tm{flex:none;width:2.9em;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.4}
+.st-it .tm small{display:block;font-weight:400;color:var(--muted)}
+.st-it .bd1{flex:1;min-width:0}
+.st-it .ti{font:inherit;font-weight:600;line-height:1.4;display:block;width:100%;text-align:left;background:none;border:0;padding:0;color:var(--text);overflow-wrap:anywhere}
+.st-it .ti:after{content:"▼";display:inline-block;margin-left:.4em;color:var(--primary);font-size:.95em;line-height:1} .st-it.op .ti:after{content:"▲"}
+.st-it.sk .ti{text-decoration:line-through;color:var(--faint)}
+.st-mt{display:flex;flex-wrap:wrap;align-items:center;gap:.35em;margin-top:.3em;font-size:.78em;color:var(--muted)}
+.st-lg{background:#fff;height:1.7em;padding:1px 3px;border-radius:.25em;display:inline-flex;align-items:center} .st-lg img{height:100%;max-width:5.5em;object-fit:contain}
+.st-tag{border-radius:.8em;padding:.05em .6em;font-weight:600;background:var(--ok-weak);color:var(--ok)}
+.st-tag.rk{background:var(--primary-weak);color:var(--primary)} .st-tag.no{background:var(--onair-weak);color:var(--onair)}
+.st-tag.rec{background:var(--danger-weak);color:var(--danger)}
+.st-kw{font-size:.78em;color:var(--muted);margin-top:.25em;line-height:1.5;overflow-wrap:anywhere} .st-kw b{color:var(--accent);font-weight:600}
+.st-dt{display:none;margin-top:.45em;font-size:.82em;color:var(--muted);line-height:1.6;overflow-wrap:anywhere} .st-it.op .st-dt{display:block}
+.st-dt .pt{display:flex;gap:.5em;align-items:center;border-top:1px solid var(--line2);padding:.35em 0} .st-dt .pt span{flex:1;min-width:0}
+.st-b{flex:none;background:var(--card);color:var(--danger);border:1px solid var(--danger);border-radius:.45em;padding:.25em .75em;font-size:.82rem;font-weight:600;white-space:nowrap}
+.st-b.go{background:var(--listen);color:var(--listen-text);border-color:var(--listen)} .st-b.un{color:var(--muted);border-color:var(--line)}
+.st-now .bs{display:flex;gap:.5em;margin-top:.6em}
+#st-raw{margin:1.2em 0} #st-raw summary{cursor:pointer;color:var(--primary);font-size:.85em;font-weight:600}
 #st-out{background:var(--card);color:var(--text);font-size:.78em;padding:.7em;border-radius:.5em;
  white-space:pre-wrap;line-height:1.5;border:1px solid var(--line)}
 #rk-pause{display:none;margin:.6em 0;padding:.6em .8em;border-radius:.5em;font-size:.9em;
@@ -952,6 +990,40 @@ details.howto summary{cursor:pointer;color:var(--primary);font-weight:600}
 .tt-del{background:var(--card);color:var(--danger);border:1px solid var(--danger);border-radius:.4em;padding:.3em .8em;font-weight:600;white-space:nowrap}
 
 /* キーワード */
+.kw-add{display:flex;gap:.5em;margin:.2em 0 .5em}
+.kw-add input,.kw-ed input,.kw-ed select{font-size:16px;padding:.5em .65em;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:.55em;min-width:0}
+.kw-add input{flex:1} .kw-add input:focus,.kw-ed input:focus{outline:2px solid var(--primary);border-color:transparent}
+.kw-add button{flex:none;background:var(--primary);color:var(--primary-text);border:0;border-radius:.55em;font-weight:700;padding:.5em 1.1em}
+.kw-c{border-top:1px solid var(--line2)} .kw-c:first-child{border-top:0}
+.kw-h{display:flex;gap:.7em;align-items:flex-start;width:100%;text-align:left;background:none;border:0;color:var(--text);padding:.65em .8em}
+.kw-h .no{flex:none;width:1.75em;height:1.75em;border-radius:50%;background:var(--accent-weak);color:var(--accent);font-size:.8em;font-weight:700;display:flex;align-items:center;justify-content:center;margin-top:.05em}
+.kw-h .bd1{flex:1;min-width:0} .kw-h .wd{display:block;font-weight:700;line-height:1.45;overflow-wrap:anywhere}
+.kw-h .wd:after{content:"▼";display:inline-block;margin-left:.4em;color:var(--primary);font-size:.95em;line-height:1} .kw-c.op .wd:after{content:"▲"}
+.kw-h .nx{display:block;font-size:.78em;color:var(--muted);margin-top:.25em;line-height:1.45;overflow-wrap:anywhere}
+.kw-h .ct{flex:none;font-size:.8em;font-weight:700;border-radius:1em;padding:.1em .75em;background:var(--ok-weak);color:var(--ok);white-space:nowrap}
+.kw-h .ct.z{background:var(--line2);color:var(--faint)}
+.kw-tg{display:flex;flex-wrap:wrap;gap:.35em;align-items:center;margin-top:.3em;font-size:.78em} .kw-tg:empty{display:none}
+.kw-tg .t{border-radius:.8em;padding:.05em .65em;font-weight:600;background:var(--primary-weak);color:var(--primary)} .kw-tg .t.x{background:var(--danger-weak);color:var(--danger)}
+.kw-c.pz .wd{color:var(--faint)} .kw-c.pz .no{background:var(--line2);color:var(--faint)}
+.kw-ed{display:none;padding:.2em .8em .9em;font-size:.9em} .kw-c.op .kw-ed{display:block} .kw-c.op{background:var(--bg)}
+.kw-ed .f{margin-top:.75em} .kw-ed .f>b{display:block;font-size:.85em;color:var(--muted);font-weight:600;margin-bottom:.25em}
+.kw-ed input[type=text]{width:100%}
+.kw-sts{display:flex;flex-wrap:wrap;gap:.4em} .kw-sts button{background:var(--card);color:var(--muted);border:1px solid var(--line);border-radius:1em;padding:.2em .8em;font-size:.88em}
+.kw-sts button.on{background:var(--primary);color:var(--primary-text);border-color:var(--primary);font-weight:700}
+.kw-ed label{display:flex;align-items:center;gap:.55em;padding:.25em 0} .kw-ed input[type=checkbox]{width:1.25em;height:1.25em;accent-color:var(--primary);flex:none}
+.kw-ed input[type=time]{color-scheme:light dark}
+.kw-ops{display:flex;flex-wrap:wrap;gap:.45em;margin-top:.9em} .kw-ops button{background:var(--card);color:var(--primary);border:1px solid var(--primary);border-radius:.45em;padding:.3em .8em;font-size:.9em;font-weight:600}
+.kw-ops button.d{color:var(--danger);border-color:var(--danger);margin-left:auto}
+#kw-ng{display:flex;flex-wrap:wrap;gap:.4em;margin:.3em 0 .6em} #kw-ng:empty{display:none}
+#kw-ng button{background:var(--danger-weak);color:var(--danger);border:0;border-radius:1em;padding:.2em .8em;font-size:.88em;font-weight:600}
+#kw-box h3{font-size:.95em;margin:1.4em 0 .3em}
+#kw-bar{display:none;position:sticky;bottom:calc(var(--tabs-h,0px) + .5em);z-index:5;margin-top:.8em;padding:.6em .8em;align-items:center;gap:.5em;flex-wrap:wrap;
+ background:var(--card);border:2px solid var(--primary);border-radius:.7em;box-shadow:0 3px 12px rgba(0,0,0,.18)} #kw-bar.on{display:flex}
+body.playing #kw-bar{bottom:calc(var(--tabs-h,0px) + 10em)}
+#kw-bar b{flex:1 1 auto;font-size:.9em} #kw-bar button{border-radius:.5em;padding:.5em .9em;font-size:.9em;font-weight:700;border:1px solid var(--primary);background:var(--primary);color:var(--primary-text)}
+#kw-bar button.s{background:var(--card);color:var(--muted);border-color:var(--line)}
+#kw-raw,#kw-res,#tt-new{margin:1em 0} #kw-raw>summary,#kw-res>summary,#tt-new>summary{cursor:pointer;color:var(--primary);font-size:.9em;font-weight:600}
+#tt-new[open]>summary{margin-bottom:.5em}
 #kw-box textarea{width:100%;font:.95em/1.55 ui-monospace,Menlo,monospace;padding:.6em;
  background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:.5em}
 #kw-box textarea:focus{outline:2px solid var(--primary);border-color:transparent}
@@ -983,8 +1055,8 @@ details.howto summary{cursor:pointer;color:var(--primary);font-weight:600}
 #gd tr:last-child td{border-bottom:0}
 #gd td.tm{white-space:nowrap;color:var(--muted);width:6.3em;font-variant-numeric:tabular-nums}
 #gd .tt{cursor:pointer;font-weight:600}
-#gd .tt.has:after{content:" ▾";color:var(--primary);font-size:.8em}
-#gd .tt.has.open:after{content:" ▴"}
+#gd .tt.has:after{content:"▼";display:inline-block;margin-left:.4em;color:var(--primary);font-size:.95em;line-height:1}
+#gd .tt.has.open:after{content:"▲"}
 #gd .pfm{display:block;color:var(--muted);font-size:.85em}
 #gd .bd{display:inline-block;font-size:.75em;font-weight:600;padding:.05em .55em;border-radius:.8em;
  margin:.25em .3em 0 0}
@@ -1592,6 +1664,7 @@ LIVE_SECTION = r"""
 TIMETABLE_SECTION = r"""<h2>時間割で録る</h2>
 <p class="hint">曜日(または日付)・時間帯・局を決めて録ります。番組表が無くても、いつも録ります。同じ時間にキーワードで録る番組があれば、そちらを使います。</p>
 <ul id="tt-list"></ul>
+<details id="tt-new"><summary>＋ 時間割を足す</summary>
 <div id="tt-form">
 <div class="r"><select id="tt-kind" aria-label="くり返し"><option value="w">毎週</option><option value="d">1回だけ</option></select>
 <span id="tt-days"></span><input type="date" id="tt-date" aria-label="日付" style="display:none"></div>
@@ -1601,6 +1674,7 @@ TIMETABLE_SECTION = r"""<h2>時間割で録る</h2>
 <div id="tt-feeds" class="hint"></div>
 <div class="r btns"><button id="tt-add">この枠を足す</button><span id="tt-hint" class="hint"></span></div>
 </div>
+</details>
 <div id="tt-msg" class="msg"></div>
 <script>(()=>{
   const $=i=>document.getElementById('tt-'+i), WD='月火水木金土日', msg=$('msg'); let busy=false, loaded=false;
@@ -1618,7 +1692,7 @@ TIMETABLE_SECTION = r"""<h2>時間割で録る</h2>
   function draw(d){ const u=$('list'); u.textContent='';
     if(!d.slots.length&&!d.bad.length) u.append(el('li','','まだありません'));
     d.slots.forEach(x=>{ const l=el('li'), t=el('div','tx'); t.append(el('b','',x.title));
-      t.append(el('small','',(x.once?'':'毎週 ')+(x.when==='毎日'?'毎日':x.when)+' '+x.span+' '+x.station+(x.pfm?' / '+x.pfm:'')));
+      t.append(el('small','',(x.once||x.when==='毎日'?'':'毎週 ')+x.when+' '+x.span+' '+x.station+(x.pfm?' / '+x.pfm:'')));
       t.append(el('small','',x.next?'次回 '+nx(x.next):'終わりました'));
       const b=el('button','tt-del','消す'); b.onclick=()=>{ if(confirm('「'+x.title+'」の枠を消しますか?(録音したものは残ります)')) send('del',x.line); }; l.append(t,b); u.append(l); });
     d.bad.forEach(x=>{ const l=el('li'), t=el('div','tx'); t.append(el('b','','使えない行: '+x.line),el('small','',x.error)); const b=el('button','tt-del','消す'); b.onclick=()=>send('del',x.line); l.append(t,b); u.append(l); });
@@ -1930,6 +2004,282 @@ GUIDE_SECTION = """
 </script>
 """
 
+# キーワードタブ。keywords.txt の1行を1枚のカードにする。中身はいつも文字の欄(#kw)に
+# あり、カードはそれを読み書きするだけ。触っていない行は書いてあるとおりに残す
+KEYWORD_SECTION = r"""<h2 class="hd">録音キーワード<button type="button" id="kw-upd" class="reload">↻ 予約を更新</button></h2>
+<div id="kw-box">
+<p class="hint">番組名・出演者・番組内容のどれかに入っていれば録ります。上にあるものほど優先です。</p>
+<div class="kw-add"><input type="text" id="kw-new" placeholder="番組名・出演者" aria-label="足すキーワード" autocomplete="off" enterkeyhint="done"><button type="button" id="kw-addb">追加</button></div>
+<div id="kw-msg" class="msg" role="status"></div>
+<div id="kw-list" class="st-box"></div>
+<h3>録らない言葉</h3>
+<p class="hint" style="margin:0">この言葉が入っている番組は、どのキーワードでも録りません。押すと消えます。</p>
+<div id="kw-ng"></div>
+<div class="kw-add"><input type="text" id="kw-ngnew" placeholder="例: 再放送" aria-label="録らない言葉" autocomplete="off" enterkeyhint="done"><button type="button" id="kw-ngb">追加</button></div>
+<div id="kw-bar"><b>未保存</b><button type="button" class="s" id="kw-undo">元に戻す</button><button type="button" id="kw-sched">保存して予約を更新</button></div>
+<details id="kw-res" hidden><summary>予約の更新の結果を見る</summary><pre id="kw-out" class="term"></pre></details>
+<details id="kw-raw"><summary>文字でまとめて編集</summary>
+<p class="hint">1行に1つ。<code>@局ID</code> で局を限定、<code>-語</code> で除外、<code>once</code> で1日1回、<code>time=06:00-07:00</code> で時間帯、<code>nofeed</code> で専用の Podcast を作らない。行頭の <code>!</code> は録らない言葉、<code>#</code> はメモ(すぐ後ろに語を続けると休止中のキーワード)。</p>
+<textarea id="kw" rows="14" spellcheck="false" placeholder="読み込み中…"></textarea>
+<div class="btns"><button type="button" id="kw-save">保存だけする</button></div>
+<p class="hint">「保存だけ」のときは、次の予約の更新(毎朝)で反映します。</p>
+</details>
+</div>
+<script>(()=>{
+  const $=i=>document.getElementById('kw'+(i?'-'+i:'')), ta=$(''), list=$('list'), ng=$('ng'), msg=$('msg'), WD='日月火水木金土';
+  let base='', cur=-1, busy=false, ready=false;     // cur: 開いている行の番号
+  const el=(n,c,t)=>{ const e=document.createElement(n); if(c) e.className=c; if(t!==undefined) e.textContent=t; if(n==='button') e.type='button'; return e; };
+  const say=(t,err)=>{ msg.textContent=t; msg.className='msg '+(err?'err':'ok'); };
+  const lines=()=>ta.value.split('\n'), dirty=()=>ta.value!==ta.defaultValue;
+  const RNG=/^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})$/, p2=n=>('0'+n).slice(-2);
+  // 1行を読む(schedule_programs.py の load_keywords と同じ決まり)。キーワードでなければ null
+  function parse(l){ l=l.trim(); let off=false;
+    if(/^#[^\s#]/.test(l)){ off=true; l=l.slice(1); }
+    if(!l||l[0]==='#'||l[0]==='!') return null;
+    const k={off:off,sids:[],nots:[],once:false,nofeed:false,times:[],bad:[]}, w=[];
+    l.split(/\s+/).forEach(t=>{ const o=t.toLowerCase();
+      if(t[0]==='@'&&t.length>1) k.sids=t.slice(1).split(',').map(x=>x.trim()).filter(Boolean);
+      else if(t[0]==='-'&&t.length>1) k.nots.push(t.slice(1));
+      else if(o==='once') k.once=true; else if(o==='nofeed') k.nofeed=true; else if(o==='feed') return;
+      else if(o.startsWith('time=')) t.slice(5).split(',').forEach(r=>{ const m=RNG.exec(r.trim()); if(m) k.times.push(p2(m[1]%24)+':'+m[2]+'-'+p2(m[3]%24)+':'+m[4]); else k.bad.push(r); });
+      else w.push(t); });
+    k.kw=w.join(' '); return k.kw?k:null; }
+  const build=k=>(k.off?'#':'')+k.kw+(k.sids.length?' @'+k.sids.join(','):'')+k.nots.map(x=>' -'+x).join('')+(k.once?' once':'')+(k.times.length?' time='+k.times.join(','):'')+(k.nofeed?' nofeed':'');
+  // 予約の理由に書かれる形(match_reason と同じ)
+  const label=k=>k.kw+(k.sids.length?' @'+[...new Set(k.sids)].sort().join(','):'')+k.nots.map(x=>' -'+x).join('')+(k.once?' once':'')+(k.times.length?' time='+k.times.join(','):'');
+  const stn=()=>(window.fmrecStatus||{}).stations||{};
+  function hits(k){ const D=window.fmrecStatus; if(!D) return null; const n=label(k); return D.items.filter(x=>x.parts.some(p=>p.why&&p.why.kw===n)); }
+  const when=s=>(+s.slice(4,6))+'/'+(+s.slice(6,8))+'('+WD[new Date(+s.slice(0,4),+s.slice(4,6)-1,+s.slice(6,8)).getDay()]+') '+s.slice(8,10)+':'+s.slice(10,12);
+  function put(a){ ta.value=a.join('\n'); bar(); }
+  function bar(){ $('bar').classList.toggle('on',ready&&dirty()); }
+  function head(k,no,i){
+    const h=el('button','kw-h'); h.setAttribute('aria-expanded',cur===i);
+    h.append(el('span','no',k.off?'休':no)); const b=el('span','bd1'); b.append(el('span','wd',k.kw));
+    const g=el('span','kw-tg'), t=(x,c)=>g.append(el('span','t '+(c||''),x));
+    k.sids.forEach(x=>t((stn()[x]||x)+' だけ')); if(k.once) t('1日1回'); k.times.forEach(x=>t(x.replace('-','〜')+' に開始')); if(k.nofeed) t('専用 Podcast なし');
+    k.nots.forEach(x=>t('「'+x+'」を除く','x')); k.bad.forEach(x=>t('時間の書き方が違います: '+x,'x')); b.append(g);
+    const f=k.off?null:hits(k); if(f&&f.length) b.append(el('span','nx','次は '+when(f[0].start)+' '+f[0].title));
+    h.append(b); if(k.off) h.append(el('span','ct z','休止中')); else if(f) h.append(el('span','ct'+(f.length?'':' z'),f.length?'予約 '+f.length+'件':'予約なし'));
+    h.onclick=()=>{ cur=cur===i?-1:i; draw(); };
+    return h; }
+  function editor(c,k,no,i){
+    const d=el('div','kw-ed'), fld=(t,...e)=>{ const f=el('div','f'); f.append(el('b','',t),...e); d.append(f); };
+    const save=()=>{ const a=lines(); a[i]=build(k); put(a); c.replaceChild(head(k,no,i),c.firstChild); };
+    const txt=(v,ph,nm)=>{ const e=el('input'); e.type='text'; e.value=v; e.placeholder=ph; e.setAttribute('aria-label',nm); e.autocomplete='off'; return e; };
+    const w=txt(k.kw,'','キーワード');
+    w.oninput=()=>{ const v=w.value.replace(/^[#!\s]+/,'').split(/\s+/).filter(x=>x&&!/^[@-]./.test(x)&&!/^(once|feed|nofeed|time=.*)$/i.test(x)).join(' '); if(v){ k.kw=v; save(); } };
+    fld('キーワード',w);
+    const s=el('div','kw-sts'), S=stn(), ids=[...new Set(Object.keys(S).concat(k.sids))];
+    const paint=()=>{ s.textContent=''; const all=el('button',k.sids.length?'':'on','全部の局'); all.onclick=()=>{ k.sids=[]; save(); paint(); }; s.append(all);
+      ids.forEach(x=>{ const b=el('button',k.sids.includes(x)?'on':'',S[x]||x); b.onclick=()=>{ k.sids=k.sids.includes(x)?k.sids.filter(y=>y!==x):k.sids.concat(x); save(); paint(); }; s.append(b); }); };
+    paint(); fld('録る局',s);
+    const n=txt(k.nots.join(' '),'空白で区切って、いくつでも','除く言葉'); n.oninput=()=>{ k.nots=n.value.split(/[\s、,]+/).map(x=>x.replace(/^-+/,'')).filter(Boolean); save(); }; fld('この言葉が入っていたら除く',n);
+    if(k.times.length>1){ const m=txt(k.times.join(','),'06:00-07:00,18:00-19:00','時間帯'); m.onchange=()=>{ k.times=m.value.split(',').map(x=>x.trim()).filter(x=>RNG.test(x)); k.bad=[]; save(); }; fld('始まる時刻',m); }
+    else { const r=el('div'), a=el('input'), b=el('input'), o=(k.times[0]||'-').split('-'); a.type=b.type='time'; a.value=o[0]; b.value=o[1]; a.setAttribute('aria-label','ここから'); b.setAttribute('aria-label','ここまで');
+      a.onchange=b.onchange=()=>{ k.times=a.value&&b.value?[a.value.slice(0,5)+'-'+b.value.slice(0,5)]:[]; k.bad=[]; save(); }; r.append(a,' 〜 ',b); fld('始まる時刻(両方空なら、いつでも)',r); }
+    const chk=(t,v,fn)=>{ const l=el('label'), x=el('input'); x.type='checkbox'; x.checked=v; x.onchange=()=>{ fn(x.checked); save(); }; l.append(x,t); return l; };
+    fld('そのほか',chk('1日1回だけ録る(同じ日の再放送は録らない)',k.once,v=>k.once=v),chk('専用の Podcast を作る',!k.nofeed,v=>k.nofeed=!v));
+    const ops=el('div','kw-ops'), op=(t,fn,c)=>{ const b=el('button',c||'',t); b.onclick=fn; ops.append(b); return b; };
+    const mv=q=>{ const a=lines(); let j=i+q; while(a[j]!==undefined&&!parse(a[j])) j+=q; if(a[j]===undefined) return; const x=a[i]; a[i]=a[j]; a[j]=x; cur=j; put(a); draw(); };
+    op('↑ 優先を上げる',()=>mv(-1)); op('↓ 下げる',()=>mv(1)); op(k.off?'再開する':'休止する',()=>{ k.off=!k.off; save(); draw(); });
+    op('削除',()=>{ const a=lines(); a.splice(i,1); cur=-1; put(a); draw(); say('「'+k.kw+'」を外しました。保存すると決まります'); },'d');
+    d.append(ops); return d; }
+  function draw(){
+    list.textContent=''; ng.textContent=''; let no=0;
+    lines().forEach((l,i)=>{ const v=l.trim();
+      if(v[0]==='!'&&v.slice(1).trim()){ const b=el('button','',v.slice(1).trim()+' ×'); b.setAttribute('aria-label',v.slice(1).trim()+' を消す'); b.onclick=()=>{ const a=lines(); a.splice(i,1); cur=-1; put(a); draw(); }; ng.append(b); return; }
+      const k=parse(l); if(!k) return; if(!k.off) no++;
+      const c=el('div','kw-c'+(k.off?' pz':'')+(cur===i?' op':'')); c.append(head(k,no,i)); if(cur===i) c.append(editor(c,k,no,i)); list.append(c); });
+    if(!list.firstChild) list.append(el('div','kw-h',ready?'まだありません。上の欄に番組名か出演者を入れて「追加」を押してください':'読み込み中…'));
+    bar(); }
+  function add(inp,pre){ const v=inp.value.replace(/\s+/g,' ').trim().replace(/^[#!]+\s*/,''); if(!v||!ready) return;
+    if(!pre&&!parse(v)) return say('キーワードになる言葉を入れてください',true);
+    const a=lines(); while(a.length&&!a[a.length-1].trim()) a.pop();
+    if(a.some(x=>x.trim()===pre+v)) return say('「'+v+'」はもうあります',true);
+    a.push(pre+v,''); cur=pre?-1:a.length-2; put(a); inp.value=''; draw(); say('「'+v+'」を足しました。保存すると決まります');
+    if(!pre) list.lastChild.scrollIntoView({block:'center'}); }
+  [['new','addb',''],['ngnew','ngb','!']].forEach(([i,b,p])=>{ $(b).onclick=()=>add($(i),p); $(i).onkeydown=e=>{ if(e.key==='Enter'&&!e.isComposing&&e.keyCode!==229){ e.preventDefault(); add($(i),p); } }; });
+  ta.oninput=()=>{ cur=-1; draw(); };
+  const get=async()=>{ const r=await fetch('api/keywords',{credentials:'include',cache:'no-store'}), d=await r.json(); if(!r.ok||d.error) throw new Error(d.error||'HTTP '+r.status); return d.text||''; };
+  async function load(force){
+    if(ready&&dirty()&&force!==true) return;      // 書きかけは消さない
+    try{ const t=await get(); base=t; ta.value=t; ta.defaultValue=ta.value; ready=true; cur=-1; draw(); }
+    catch(e){ if(!ready){ ta.disabled=true; document.querySelectorAll('#kw-box button,#kw-box input').forEach(b=>b.disabled=true); list.textContent=''; } say('読み込めません: '+e.message,true); } }
+  async function save(){
+    say('保存中…');
+    try{
+      if(await get()!==base&&!confirm('この画面を開いたあとに、キーワードがほかで変わっています(番組表の「毎週」など)。\nこの画面の内容で上書きしますか?')){ say('保存していません。「元に戻す」で新しい内容を読み込めます',true); return false; }
+      const t=ta.value, r=await fetch('api/keywords',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:t})}), d=await r.json();
+      if(!r.ok||d.error) throw new Error(d.error||'HTTP '+r.status);
+      base=t&&!t.endsWith('\n')?t+'\n':t; ta.defaultValue=t; bar(); say('保存しました'); return true;
+    }catch(e){ say('保存できません: '+e.message,true); return false; } }
+  async function run(fn){ if(busy||!ready) return; busy=true; const b=[$('upd'),$('sched'),$('save'),$('undo')]; b.forEach(x=>x.disabled=true); try{ await fn(); } finally{ busy=false; b.forEach(x=>x.disabled=false); } }
+  $('save').onclick=()=>run(save);
+  $('undo').onclick=()=>run(async()=>{ await load(true); say('元に戻しました'); });
+  // 変更があれば保存してから、予約を更新する
+  $('sched').onclick=$('upd').onclick=()=>run(async()=>{
+    const ch=dirty(); if(ch&&!await save()) return;
+    cur=-1; draw(); say((ch?'保存しました。':'')+'予約を更新中(数十秒かかります)…'); msg.scrollIntoView({block:'center'});
+    try{ const r=await fetch('api/schedule',{method:'POST',credentials:'include'}), d=await r.json();
+      if(!r.ok||d.error) throw new Error(d.error||'HTTP '+r.status);
+      $('out').textContent=d.output||'(出力なし)'; $('res').hidden=false; $('res').open=!d.ok;
+      say(d.ok?'予約を更新しました':'予約の更新でエラー(下の結果を見てください)',!d.ok); }
+    catch(e){ say((ch?'保存はできましたが、':'')+'予約を更新できません: '+e.message,true); }
+    if(window.fmrecReloadStatus) window.fmrecReloadStatus(); if(window.fmrecReloadGuide) window.fmrecReloadGuide(); });
+  // 予約のデータが新しくなったら件数を書き直す(編集を開いているあいだは触らない)
+  document.addEventListener('fmrec-status',()=>{ if(ready&&cur<0) draw(); });
+  window.fmrecReloadKeywords=load; draw(); load();
+})();</script>"""
+
+# 予約状況タブ。/api/status(tuner_status.py --json)のデータを番組ごとに並べる。
+# データが無いとき(配信サーバーの再起動前など)は、文字の表示だけを出す
+STATUS_SECTION = r"""<h2 class="hd">録音・予約の状況<button id="st-reload" class="reload">↻ 更新</button></h2>
+<p id="st-msg" class="msg"></p>
+<div id="st-new"></div>
+<details id="st-raw"><summary>文字で見る(くわしい状態)</summary><pre id="st-out">読み込み中…</pre></details>
+<script>
+(function(){
+  const box=document.getElementById('st-new'), raw=document.getElementById('st-raw'), pre=document.getElementById('st-out'),
+        msg=document.getElementById('st-msg'), tab=document.getElementById('tab-status'), WD='日月火水木金土';
+  let D=null, busy=false, loading=false, last=0;
+  const open=new Set(), days={};      // 開いている番組と、日ごとの開閉(更新しても保つ)
+  function el(t,c,x){ const e=document.createElement(t); if(c) e.className=c; if(x!==undefined) e.textContent=x; return e; }
+  function say(t,err){ msg.textContent=t; msg.className='msg '+(err?'err':'ok'); }
+  const dt=s=>new Date(+s.slice(0,4),+s.slice(4,6)-1,+s.slice(6,8),+s.slice(8,10),+s.slice(10,12),+s.slice(12,14));
+  const hm=s=>s.slice(8,10)+':'+s.slice(10,12), md=s=>(+s.slice(4,6))+'/'+(+s.slice(6,8))+'('+WD[dt(s).getDay()]+')';
+  const ymd=d=>d.getFullYear()+('0'+(d.getMonth()+1)).slice(-2)+('0'+d.getDate()).slice(-2);
+  const dev=t=>({airspy:'Airspy',shark:'radioSHARK',rtlsdr:'RTL-SDR'})[t]||t;
+  function tname(no){ const t=D.tuners.find(x=>String(x.no)===String(no)); if(!t) return 'FM';
+    const same=D.tuners.filter(x=>x.type===t.type).length>1; return dev(t.type)+(same?' '+t.no:''); }
+  const rname=r=>r.tuner==='R'?'radiko':r.tuner==='RT'?'radiko(放送後に取得)':'FM '+tname(r.tuner);
+  const recOn=x=>x.recs.some(r=>r.on);
+  function dayName(k){ const n=dt(D.now), t=new Date(n.getFullYear(),n.getMonth(),n.getDate()+1), s=md(k+'000000');
+    return k===D.now.slice(0,8)?'今日 '+s:k===ymd(t)?'明日 '+s:s; }
+  function station(sid){ const f=(window.fmrecLogos||{})[sid], nm=D.stations[sid]||sid;
+    if(!f) return el('span','',nm);
+    const b=el('span','st-lg'), i=el('img'); i.alt=nm; i.title=nm; i.src=f; i.onerror=()=>b.replaceWith(el('span','',nm)); b.appendChild(i); return b; }
+  function tags(x,on){ const r=[], seen=new Set();
+    x.recs.forEach(q=>{ if(on&&!q.on) return; const n=on||q.tuner[0]==='R'?rname(q):'FM'; if(seen.has(n)) return; seen.add(n);
+      r.push(el('span','st-tag '+(q.tuner[0]==='R'?'rk':''),n)); });
+    if(x.no_fm&&!on) r.push(el('span','st-tag no','FM の予約なし'));
+    return r; }
+  function why(p){ if(!p||!p.known) return '';
+    if(!p.why) return dt(p.start)<=dt(D.now)?'いまはどのキーワードにも当たっていません'
+      :'いまはどのキーワードにも当たっていません(次の予約の更新で取り消されます)';
+    if(!p.why.kw) return p.why.where||'';
+    return 'キーワード「'+p.why.kw+'」が'+(p.why.where||'')+'に一致'+(p.why.snip?': '+p.why.snip:''); }
+  // 当たったキーワード(番組名を開かなくても見えるように出す短い形)
+  function kwLine(ps){ const m=new Map();
+    ps.forEach(p=>{ if(p.why) m.set((p.why.kw||'')+'|'+(p.why.where||''),p.why); });
+    if(!m.size) return null;
+    const d=el('div','st-kw');
+    [...m.values()].forEach((w,i)=>{ if(i) d.appendChild(document.createTextNode(' / '));
+      if(w.kw){ d.appendChild(el('b','','「'+w.kw+'」')); d.appendChild(document.createTextNode(' '+(w.where||''))); }
+      else d.appendChild(document.createTextNode(w.where||'')); });
+    return d; }
+  async function post(path,body,doing,done){
+    if(busy){ say('処理中です。少し待ってください',true); return; }
+    busy=true; box.querySelectorAll('.st-b').forEach(b=>b.disabled=true); say(doing); msg.scrollIntoView({block:'center'});
+    let t=done, bad=false;
+    try{ const r=await fetch(path,{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      const d=await r.json();
+      if(!r.ok||d.error){ t=d.error||('HTTP '+r.status); bad=true; }
+      else if(!d.ok){ t='処理でエラー: '+String(d.output||'').slice(-300); bad=true; } }
+    catch(e){ t='失敗: '+e; bad=true; }
+    busy=false; await load(true); say(t,bad); if(window.fmrecReloadGuide) window.fmrecReloadGuide(); }
+  function btn(t,c,fn){ const b=el('button','st-b '+c,t); b.type='button'; b.disabled=busy; b.onclick=fn; return b; }
+  const skipBtn=(p,t)=>btn(t||'取消','',()=>{ if(confirm('「'+p.title+'」('+md(p.start)+' '+hm(p.start)+')の録音を取り消しますか?\nキーワードはそのまま残ります。'))
+    post('api/manual',{op:'skip',pid:p.pid},'取り消しています(数十秒かかります)…','取り消しました'); });
+  function warn(t,ls){ const w=el('div','st-warn'); w.appendChild(el('b','',t)); ls.forEach(x=>w.appendChild(el('div','',x))); return w; }
+  // 録音中の1件
+  function nowCard(x){
+    const c=el('div','st-box st-now'), h=el('div','hd1'), n=dt(D.now), s=dt(x.start), e=dt(x.end), wait=n<s;
+    h.appendChild(el('span','st-tag rec',wait?'まもなく録音':'● 録音中')); h.appendChild(station(x.sid)); tags(x,true).forEach(t=>h.appendChild(t));
+    c.appendChild(h); c.appendChild(el('div','ti',x.title)); const kw=kwLine(x.parts); if(kw) c.appendChild(kw);
+    const m=el('div','st-mt'); m.appendChild(el('span','',hm(x.start)+'〜'+hm(x.end)));
+    if(!wait) m.appendChild(el('span','left','あと'+Math.max(0,Math.ceil((e-n)/60000))+'分')); c.appendChild(m);
+    const b=el('div','st-bar'), i=el('i'); i.style.width=Math.min(100,Math.max(0,(n-s)/(e-s)*100))+'%'; b.appendChild(i); c.appendChild(b);
+    const p=x.parts.find(q=>dt(q.start)<=n&&n<dt(q.end));
+    if(p){ const bs=el('div','bs'), fm=x.recs.some(r=>r.on&&r.tuner[0]!=='R');
+      if(window.fmrecLivePlay) bs.appendChild(btn('▶︎ 聴く','go',()=>window.fmrecLivePlay(x.sid,false,fm?undefined:'radiko')));
+      bs.appendChild(btn('録音停止','',()=>{ if(confirm('「'+p.title+'」の録音をここで止めますか?\nここまでの録音は残ります。この回の続きは録りません。'))
+        post('api/record/stop',{pid:p.pid},'録音を止めています(1分ほどかかることがあります)…','録音を止めました'); }));
+      c.appendChild(bs); }
+    return c; }
+  // これからの1件。番組名を押すと、理由・出演者・録音の時間が開く
+  function row(x,sk){
+    const r=el('div','st-it'+(sk?' sk':'')), k=(sk?'s':'')+x.pid; if(open.has(k)) r.classList.add('op');
+    const t=el('div','tm',hm(x.start)); t.appendChild(el('small','',hm(x.end))); r.appendChild(t);
+    const b=el('div','bd1'), ti=el('button','ti',x.title); ti.type='button'; ti.setAttribute('aria-expanded',open.has(k));
+    ti.onclick=()=>{ const o=r.classList.toggle('op'); ti.setAttribute('aria-expanded',o); o?open.add(k):open.delete(k); };
+    b.appendChild(ti);
+    const m=el('div','st-mt'); m.appendChild(station(x.sid)); (sk?[el('span','','取消済み')]:tags(x)).forEach(q=>m.appendChild(q)); b.appendChild(m);
+    const ps=sk?[x]:x.parts, d=el('div','st-dt'), kw=kwLine(ps); if(kw) b.appendChild(kw);
+    if(!sk&&ps.length&&ps.every(p=>p.known&&!p.why)) b.appendChild(el('div','st-mt',why(ps[0])));
+    const pf=[...new Set(ps.map(p=>p.pfm).filter(Boolean))]; if(pf.length) d.appendChild(el('div','','出演: '+pf.join(' / ')));
+    [...new Set(ps.map(why).filter(Boolean))].forEach(w=>d.appendChild(el('div','',w)));
+    if(!sk) x.recs.forEach(q=>d.appendChild(el('div','','録音 '+hm(q.start)+'〜'+hm(q.end)+' '+rname(q))));
+    if(!sk&&x.no_fm) d.appendChild(el('div','','FM でも受信できる局ですが、FM の予約はありません(radiko だけで録ります)'));
+    if(ps.length>1) ps.forEach(p=>{ const q=el('div','pt'); q.appendChild(el('span','',hm(p.start)+'〜'+hm(p.end)+' '+p.title)); q.appendChild(skipBtn(p)); d.appendChild(q); });
+    if(!d.childNodes.length) d.appendChild(el('div','','くわしい情報はありません'));
+    b.appendChild(d); r.appendChild(b);
+    if(sk) r.appendChild(btn('戻す','un',()=>post('api/manual',{op:'clear',pid:x.pid},'予約を戻しています(数十秒かかります)…','取消を戻しました')));
+    // 続きの番組をまとめて録る予約は、内訳を開いて番組ごとに取り消す
+    else if(ps.length>1) r.appendChild(btn('内訳','un',()=>ti.click()));
+    else if(ps.length) r.appendChild(skipBtn(ps[0]));
+    return r; }
+  function draw(){
+    box.innerHTML='';
+    const on=D.items.filter(recOn), next=D.items.filter(x=>!recOn(x)), today=next.filter(x=>x.start.slice(0,8)===D.now.slice(0,8)).length;
+    box.appendChild(el('p','','')).id='st-sum';
+    box.firstChild.textContent=(on.length?'録音中 '+on.length+'件 ・ ':'')+'今日あと '+today+'件 ・ 予約は全部で '+next.length+'件';
+    const lost=D.tuners.filter(t=>t.state==='lost'&&t.since>90);
+    if(lost.length) box.appendChild(warn('録音中のはずですが、録音が動いていません',lost.map(t=>'FM '+tname(t.no))));
+    if(D.fails.length) box.appendChild(warn('この24時間に録音の失敗が '+D.fails.length+'件あります',
+      D.fails.slice(0,5).map(f=>md(f.at)+' '+hm(f.at)+' ['+(f.kind==='radiko'?'radiko':'FM')+'] '+f.title).concat(D.fails.length>5?['ほか '+(D.fails.length-5)+'件']:[])));
+    if(D.at!==null&&D.at<D.future) box.appendChild(warn('予約の一部が登録されていないようです',['「キーワード」タブの「予約を更新」を押すと、登録し直します']));
+    on.forEach(x=>box.appendChild(nowCard(x)));
+    box.appendChild(el('h3','','受信機'));
+    const tb=el('div','st-box');
+    D.tuners.forEach(t=>{ const r=el('div','st-tn'), v=el('div','v'); r.appendChild(el('span','nm',tname(t.no)));
+      const a={rec:['● 録音中','r'],lost:[t.since>90?'録音が動いていません':'まもなく録音','r'],listen:['聴取中 '+t.station,''],other:['録音中(予約に無い録音)','r'],idle:['空き','']}[t.state];
+      v.appendChild(el('b',a[1],a[0]));
+      const nx=next.find(x=>x.recs.some(q=>q.tuner===String(t.no)));
+      v.appendChild(el('small','',nx?'次は '+(nx.start.slice(0,8)===D.now.slice(0,8)?'':md(nx.start)+' ')+hm(nx.start)+' '+nx.title:'予約はありません'));
+      r.appendChild(v); tb.appendChild(r); });
+    box.appendChild(tb);
+    box.appendChild(el('h3','','これからの予約'));
+    if(D.radiko_off) box.appendChild(el('p','hint','radiko は録らない設定です。'));
+    const g={}; next.forEach(x=>(g[x.start.slice(0,8)]=g[x.start.slice(0,8)]||[]).push([x,false]));
+    D.skipped.forEach(x=>(g[x.start.slice(0,8)]=g[x.start.slice(0,8)]||[]).push([x,true]));
+    const ks=Object.keys(g).sort(); if(!ks.length) box.appendChild(el('p','hint','予約はありません。'));
+    ks.forEach((k,i)=>{ const d=el('details','st-box st-day'), s=el('summary','',dayName(k)), n=g[k].filter(q=>!q[1]).length, c=g[k].length-n;
+      s.appendChild(el('span','',n+'件'+(c?'(ほかに取消 '+c+'件)':''))); d.appendChild(s);
+      d.open=k in days?days[k]:i<2;      // 近い2日ぶんだけ開いておく
+      s.addEventListener('click',()=>{ days[k]=!d.open; });
+      g[k].sort((a,b)=>a[0].start<b[0].start?-1:a[0].start>b[0].start?1:0).forEach(q=>d.appendChild(row(q[0],q[1]))); box.appendChild(d); });
+  }
+  async function load(quiet){
+    if(loading) return; loading=true; if(!quiet) say('読み込み中…');
+    try{ const r=await fetch('api/status',{credentials:'include',cache:'no-store'}), d=await r.json();
+      pre.textContent=d.error||d.text||'(出力なし)';
+      const bad=/!!!/.test(pre.textContent); pre.classList.toggle('warn',bad);
+      D=d.items?d:null; last=Date.now();
+      document.getElementById('st-dot').classList.toggle('on',bad||!!(D&&D.tuners.some(t=>t.state==='lost'&&t.since>90)));
+      window.fmrecStatus=D; document.dispatchEvent(new Event('fmrec-status'));
+      if(D) draw(); else { box.innerHTML=''; raw.open=true; }
+      if(!quiet) say(''); }
+    catch(e){ say('取得失敗: '+e,true); }
+    loading=false; }
+  document.getElementById('st-reload').onclick=()=>{ if(!busy) load(false); };
+  window.fmrecReloadStatus=()=>{ if(!busy) load(true); };
+  window.fmrecStatusTab=()=>{ if(!busy&&Date.now()-last>5000) load(true); };
+  // 開いているあいだは、1分ごとに残り時間などを新しくする
+  setInterval(()=>{ if(!busy&&!document.hidden&&tab.classList.contains('on')) load(true); },60000);
+  load(false);
+})();
+</script>"""
+
 # 録音済みのファイルを選んで放送中タブ。一覧は Podcast のフィード(feed*.xml)を読んで作る。
 # @@FEEDS@@ は write_index がフィードの選択肢に置き換える
 REC_SECTION = r"""
@@ -2137,6 +2487,11 @@ def write_index(out_dir, base_url, feed_title, main_feeds, station_feeds,
     tt_section = TIMETABLE_SECTION.replace("@@PROGS@@", "".join(
         f'<option value="{escape(n, {chr(34): "&quot;"})}">'
         for n, _f, _n in program_feeds))
+    # 絵を替えたとき、画面の見出しに古い絵が残らないように付ける番号
+    try:
+        icon_ver = int((out_dir / "podcast.png").stat().st_mtime)
+    except OSError:
+        icon_ver = 0
     title_js = json.dumps(feed_title, ensure_ascii=False).replace("</", "<\\/")
     logos_js = json.dumps(logos or {}, ensure_ascii=False).replace("</", "<\\/")
     html = f"""<!DOCTYPE html>
@@ -2154,7 +2509,7 @@ def write_index(out_dir, base_url, feed_title, main_feeds, station_feeds,
 <style>{PAGE_CSS}</style></head><body>
 {PLAYER_HTML}
 <header class="top">
-<h1>{escape(feed_title)}</h1>
+<h1 title="{escape(feed_title)}"><img src="app-icon.png?v={icon_ver}" alt="" onerror="this.remove()">{escape(app_name)}</h1>
 <nav class="tabs">
 <a href="#guide" data-tab="guide">番組表<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 2.8v4M16 2.8v4M7.5 14h9M7.5 17h5"/></svg></a>
 <a href="#keywords" data-tab="keywords">キーワード<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg></a>
@@ -2180,8 +2535,7 @@ def write_index(out_dir, base_url, feed_title, main_feeds, station_feeds,
 </section>
 
 <section class="tab" id="tab-status">
-<h2 class="hd">録音・予約の状況<button id="st-reload" class="reload">↻ 更新</button></h2>
-<pre id="st-out">読み込み中…</pre>
+{STATUS_SECTION}
 </section>
 
 <section class="tab" id="tab-podcast">
@@ -2202,17 +2556,7 @@ def write_index(out_dir, base_url, feed_title, main_feeds, station_feeds,
 </section>
 
 <section class="tab" id="tab-keywords">
-<h2>録音キーワード</h2>
-<div id="kw-box">
-<p class="hint">1行1キーワード(番組名・出演者・番組内容に部分一致)。<code>@局ID</code> で局限定、<code>-語</code> で除外、行頭 <code>!</code> は全体除外、<code>once</code> で1日1回(再放送除外)、<code>time=06:00-07:00</code> で時間帯、<code>nofeed</code> でキーワード別フィードを作らない、行頭 <code>#</code> はコメント。</p>
-<textarea id="kw" rows="16" spellcheck="false" placeholder="読み込み中…"></textarea>
-<div class="btns">
-<button id="kw-save">保存</button>
-<button id="kw-sched">保存して予約を更新</button>
-<span id="kw-msg" class="msg"></span>
-</div>
-<pre id="kw-out" class="term"></pre>
-</div>
+{KEYWORD_SECTION}
 {tt_section}
 </section>
 <script>
@@ -2227,6 +2571,7 @@ def write_index(out_dir, base_url, feed_title, main_feeds, station_feeds,
       s.classList.toggle('on', s.id==='tab-'+name));
     if(name==='live'&&window.fmrecLiveTab) window.fmrecLiveTab();
     if(name==='rec'&&window.fmrecRecTab) window.fmrecRecTab();
+    if(name==='status'&&window.fmrecStatusTab) window.fmrecStatusTab();
     // タブの題名(再生中は「聴く」側が再生中の番組名で上書きする)
     const a=tabs.find(x=>x.dataset.tab===name);
     window.fmrecBaseTitle={title_js}
@@ -2270,24 +2615,6 @@ document.querySelectorAll('button.copy').forEach(function(b){{
   }});
 }});
 (function(){{
-  const ta=document.getElementById('kw'), msg=document.getElementById('kw-msg'),
-        out=document.getElementById('kw-out');
-  const api=p=>fetch('api/'+p, {{credentials:'include'}});
-  function say(t,err){{ msg.textContent=t; msg.className='msg '+(err?'err':'ok'); }}
-  const st=document.getElementById('st-out');
-  async function loadStatus(){{
-    st.textContent='読み込み中…';
-    try{{ const r=await api('status'); const d=await r.json();
-      st.textContent=d.error||d.text||'(出力なし)';
-      // 録音失敗の警告行(!!!)があれば目立たせる
-      const warn=/!!!/.test(st.textContent);
-      st.classList.toggle('warn', warn);
-      document.getElementById('st-dot').classList.toggle('on', warn); }}
-    catch(e){{ st.textContent='取得失敗: '+e; }}
-  }}
-  document.getElementById('st-reload').onclick=loadStatus;
-  window.fmrecReloadStatus=loadStatus;
-  loadStatus();
   const pmsg=document.getElementById('pc-msg'), pout=document.getElementById('pc-out');
   document.getElementById('pc-run').onclick=async()=>{{
     pmsg.textContent='生成中…'; pmsg.className='msg ok'; pout.textContent='';
@@ -2299,33 +2626,6 @@ document.querySelectorAll('button.copy').forEach(function(b){{
       pmsg.textContent=d.ok?'生成しました(ページを再読み込みすると一覧が更新されます)':'生成でエラー';
       pmsg.className='msg '+(d.ok?'ok':'err');
     }}catch(e){{ pmsg.textContent='失敗: '+e; pmsg.className='msg err'; }}
-  }};
-  function loadKeywords(){{
-    return api('keywords').then(r=>r.json()).then(d=>{{
-      if(d.error){{ ta.value=''; ta.placeholder=d.error; ta.disabled=true;
-        document.querySelectorAll('.btns button').forEach(b=>b.disabled=true); return; }}
-      ta.value=d.text||''; ta.defaultValue=ta.value;
-    }}).catch(e=>say('読み込み失敗: '+e,true));
-  }}
-  window.fmrecReloadKeywords=loadKeywords;
-  loadKeywords();
-  async function save(){{
-    say('保存中…');
-    const r=await fetch('api/keywords',{{method:'POST',credentials:'include',
-      headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{text:ta.value}})}});
-    const d=await r.json();
-    if(!r.ok||d.error){{ say(d.error||('HTTP '+r.status),true); return false; }}
-    ta.defaultValue=ta.value; say('保存しました'); return true;
-  }}
-  document.getElementById('kw-save').onclick=save;
-  document.getElementById('kw-sched').onclick=async()=>{{
-    if(!await save()) return;
-    say('予約を更新中(番組表取得に数十秒かかります)…'); out.textContent='';
-    const r=await fetch('api/schedule',{{method:'POST',credentials:'include'}});
-    const d=await r.json();
-    if(!r.ok||d.error){{ say(d.error||('HTTP '+r.status),true); return; }}
-    out.textContent=d.output||'(出力なし)'; say(d.ok?'予約を更新しました':'予約処理でエラー',!d.ok);
-    loadStatus();
   }};
 }})();
 </script>

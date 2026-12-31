@@ -1,3 +1,5 @@
+<img align="right" src="podcast.png" width="110" alt="fmrec のロゴ">
+
 # fmrec — FM/radiko 番組表検索・自動録音 & Podcast配信システム
 
 radikoの番組表を毎日取得してキーワード検索し、マッチした番組を自動録音します。

@@ -8,7 +8,7 @@
 | [`manual.txt`](#manualtxt) | 1回だけの録音・取消(番組表のボタンが書く) | 予約を更新する |
 
 「予約を更新する」は `./schedule_programs.py` の実行です。キーワードタブの
-「保存して予約を更新」でも同じです。何もしなくても毎朝5時に反映されます。
+「保存して予約を更新」「予約を更新」でも同じです。何もしなくても毎朝5時に反映されます。
 
 ---
 
@@ -132,7 +132,7 @@
 | `PODCAST_URL_PREFIX` | (空) | 秘匿パス。設定すると `/<prefix>/` 配下だけ応答し他は404 |
 | `PODCAST_LOGIN_DAYS` | `90` | 画面(index.html)へのログインを覚える日数。使っている間は延びる。`0` で覚えない |
 | `PODCAST_TITLE` | `FM/radiko 録音` | フィードのタイトル |
-| `PODCAST_APP_NAME` | `fmrec` | ホーム画面に追加したときのアイコンの名前 |
+| `PODCAST_APP_NAME` | `fmrec` | ホーム画面に追加したときのアイコンの名前と、画面の見出し |
 | `PODCAST_SPLIT_BY_STATION` | `no` | 局ごとの個別フィード(feed_<局名>.xml)も生成するか |
 | `PODCAST_DEDUP` | `yes` | FMとradikoの二重録音を統合フィードで1本にまとめるか |
 | `PODCAST_KEYWORD_FEEDS` | `yes` | キーワード別フィード(feed_k_*.xml)を keywords.txt の全行について作るか。行に `nofeed` を書くとその行だけ作らない |

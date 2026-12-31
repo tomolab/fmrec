@@ -7,6 +7,7 @@ tuner_status.py : チューナーの使用状況を1画面で表示する。
 - 台帳(registered.log)・実プロセス・チューナー種別(TUNER_TYPES)を突き合わせる
 
 使い方: ./tuner_status.py
+        ./tuner_status.py --json   # 画面(予約状況タブ)用のデータ
 """
 
 import json
@@ -151,7 +152,111 @@ def recent_failures(out_dir, now, hours=24):
     return fails
 
 
+def screen_items(entries, programs, skip_ids, fm_ok, radiko_off, now):
+    """予約状況タブ用に、台帳の行を番組ごとにまとめる。
+    FM は続きの番組を1本で録り、radiko は番組ごとに分かれるので、同じ局で
+    時間が重なるものを1件にする。中の番組は parts に入れる"""
+    def sid_of(e):
+        return e["prog_id"].split("#")[0].rsplit("_", 1)[0]
+
+    def lap(a1, a2, b1, b2):
+        return (min(a2, b2) - max(a1, b1)).total_seconds()
+
+    live = [e for e in entries if e["end"] > now
+            and (e["tuner"].isdigit() or e["tuner"] == "R"
+                 or (e["tuner"] == "RT" and e["at_job"]))
+            and not (radiko_off and e["tuner"].startswith("R"))]
+    live.sort(key=lambda e: (not e["tuner"].isdigit(), e["start"], e["end"]))
+    groups = []
+    for e in live:
+        sid, pid = sid_of(e), e["prog_id"].split("#")[0]
+        dur = max((e["end"] - e["start"]).total_seconds(), 1)
+        for g in groups:
+            if g["sid"] == sid and (g["pid"] == pid or (
+                    g["fm"] and not e["tuner"].isdigit()
+                    and lap(e["start"], e["end"], g["s"], g["e"]) >= dur * .5)):
+                break
+        else:
+            g = {"sid": sid, "pid": pid, "title": e["title"], "recs": [],
+                 "fm": e["tuner"].isdigit(), "s": e["start"], "e": e["end"]}
+            groups.append(g)
+        g["recs"].append(e)
+
+    by_sid = {}
+    for p in programs:
+        try:
+            by_sid.setdefault(p["sid"], []).append(
+                (datetime.strptime(p["start"], TIME_FMT),
+                 datetime.strptime(p["end"], TIME_FMT), p))
+        except (KeyError, ValueError):
+            continue
+
+    def part(ps, pe, p):
+        return {"pid": p["pid"], "title": p.get("title", ""),
+                "start": ps.strftime(TIME_FMT), "end": pe.strftime(TIME_FMT),
+                "pfm": p.get("pfm", ""), "known": "why" in p,
+                "why": p.get("why") or None}
+
+    items = []
+    m = timedelta(seconds=60)      # 録音の前後の余白を除く
+    for g in groups:
+        parts = [part(ps, pe, p) for ps, pe, p in by_sid.get(g["sid"], [])
+                 if p["pid"] == g["pid"] or (g["fm"] and lap(
+                     ps, pe, g["s"] + m, g["e"] - m)
+                     >= max((pe - ps).total_seconds(), 1) * .5)]
+        parts.sort(key=lambda x: x["start"])
+        s = min([x["start"] for x in parts]
+                or [g["s"].strftime(TIME_FMT)])
+        e = max([x["end"] for x in parts] or [g["e"].strftime(TIME_FMT)])
+        items.append({
+            "pid": g["pid"], "sid": g["sid"], "title": g["title"],
+            "start": s, "end": e, "parts": parts,
+            # FM でも受信できる局なのに、FM の予約が無い
+            "no_fm": g["sid"] in fm_ok and not g["fm"],
+            "recs": [{"tuner": r["tuner"],
+                      "start": r["start"].strftime(TIME_FMT),
+                      "end": r["end"].strftime(TIME_FMT),
+                      "on": r["start"] <= now < r["end"]}
+                     for r in sorted(g["recs"], key=lambda r: r["start"])]})
+    items.sort(key=lambda x: (x["start"], x["end"], x["sid"]))
+    skipped = [dict(part(ps, pe, p), sid=sid)
+               for sid, v in by_sid.items() for ps, pe, p in v
+               if p["pid"] in skip_ids and pe > now]
+    skipped.sort(key=lambda x: x["start"])
+    return items, skipped
+
+
+def screen_extra():
+    """(手で取り消した番組ID, FM で受信できる局ID)。読めなければ空"""
+    skip, fm = set(), set()
+    try:
+        for line in (BASE_DIR / "manual.txt").read_text(
+                encoding="utf-8").splitlines():
+            t = line.split("#", 1)[0].split()
+            if len(t) >= 2 and t[0].upper() == "SKIP":
+                skip.add(t[1])
+    except OSError:
+        pass
+    try:
+        import schedule_programs as sp
+        fm = {sid for sid, v in sp.load_stations(STATIONS_PATH).items()
+              if v[0] is not None and v[2] != "radiko"}
+    except (Exception, SystemExit):
+        pass
+    return skip, fm
+
+
 def main():
+    as_json = "--json" in sys.argv[1:]
+    lines = []
+
+    def out(text=""):
+        """画面用のときは、文字の表示もデータに入れるのでためておく"""
+        if as_json:
+            lines.append(text)
+        else:
+            print(text)
+
     conf = load_conf(CONF_PATH)
     now = datetime.now()
 
@@ -171,6 +276,7 @@ def main():
     # 予約の理由(どのキーワードの、どの欄に当たったか)。schedule_programs.py が
     # guide_cache.json に書いたものを使う。無ければ表示しない
     why = {}
+    cache = {}
     try:
         cache = json.loads((BASE_DIR / "guide_cache.json").read_text(
             encoding="utf-8"))
@@ -240,39 +346,49 @@ def main():
             n_sdr = sum(1 for x in tuner_types if x != "shark") or 1
             return n_sdr <= 1 and any("@tuner" not in p for p in fmradion_procs)
 
-    print(f"=== チューナー使用状況  {now.strftime('%m/%d %H:%M')} ===")
+    out(f"=== チューナー使用状況  {now.strftime('%m/%d %H:%M')} ===")
     prio = conf.get("TUNER_PRIORITY", "").split()
     if prio:
-        print(f"(自動割当の優先順: tuner{' → tuner'.join(prio)})")
+        out(f"(自動割当の優先順: tuner{' → tuner'.join(prio)})")
 
     # 直近24時間の録音失敗。受信機のハング等で失敗が続いていても、radiko側が
     # 動いていると Podcast には番組が並ぶため気づきにくい。ここで目立たせる
     fails = recent_failures(conf.get("OUTPUT_DIR", "."), now)
     if fails:
-        print()
-        print(f"!!! 直近24時間に録音失敗 {len(fails)}件 !!!")
+        out()
+        out(f"!!! 直近24時間に録音失敗 {len(fails)}件 !!!")
         for ts, kind, title in fails[:5]:
-            print(f"  {ts.strftime('%m/%d %H:%M')} [{kind}] {title[:40]}")
+            out(f"  {ts.strftime('%m/%d %H:%M')} [{kind}] {title[:40]}")
         if len(fails) > 5:
-            print(f"  ... ほか{len(fails) - 5}件")
+            out(f"  ... ほか{len(fails) - 5}件")
         if any(k == "SDR" for _, k, _ in fails):
-            print("  SDRの失敗が続く場合: ./sdr_usbreset.py でUSBリセット、"
+            out("  SDRの失敗が続く場合: ./sdr_usbreset.py でUSBリセット、"
                   "駄目なら Airspy を抜き差し")
+    tuners = []
     for t in range(n_tuners):
         t_type = tuner_types[t]
         pin_note = ""
         if t in pinned:
             pin_note = f" ※{'/'.join(pinned[t])}"
-        print(f"\n[tuner{t}] ({t_type}){pin_note}")
+        out(f"\n[tuner{t}] ({t_type}){pin_note}")
 
         # いま: 台帳の録音中エントリ + プロセス確認
         active = [e for e in entries
                   if e["tuner"] == str(t) and e["start"] <= now < e["end"]]
         proc_rec = tuner_recording(t, t_type)
+        li = listen.get(t) or {}
+        tuners.append({
+            "no": t, "type": t_type, "note": "/".join(pinned.get(t, [])),
+            # rec=録音中 / lost=録音中のはずがプログラムが無い / other=台帳に無い録音
+            "state": ("rec" if proc_rec else "lost") if active
+            else "listen" if li else "other" if proc_rec else "idle",
+            "since": max((int((now - e["start"]).total_seconds())
+                          for e in active), default=0),
+            "station": li.get("station", "")})
         if active:
             for e in active:
                 mark = "" if proc_rec else " (プロセス未確認)"
-                print(f"  録音中: {e['title']} "
+                out(f"  録音中: {e['title']} "
                       f"(〜{fmt_dt(e['end'], now)}){mark}{why_line(e)}")
         elif listen.get(t):
             li = listen[t]
@@ -281,12 +397,12 @@ def main():
                 until = f"(〜{fmt_dt(datetime.fromtimestamp(int(li['until'])), now)})"
             except (KeyError, ValueError, TypeError):
                 pass
-            print(f"  ライブで受信中: {li.get('station', '')} "
+            out(f"  ライブで受信中: {li.get('station', '')} "
                   f"{li.get('freq', '')}MHz{until} — 録音が始まるときは自動で止まります")
         elif proc_rec:
-            print("  録音中: (台帳外の録音プロセスあり — 手動録音?)")
+            out("  録音中: (台帳外の録音プロセスあり — 手動録音?)")
         else:
-            print("  待機中")
+            out("  待機中")
 
         # これから: 未来の予約(開始時刻順、直近5件)
         future = sorted([e for e in entries
@@ -294,15 +410,15 @@ def main():
                         key=lambda e: e["start"])
         if future:
             for e in future:
-                print(f"  予約  : {fmt_dt(e['start'], now)}"
+                out(f"  予約  : {fmt_dt(e['start'], now)}"
                       f"-{fmt_dt(e['end'], now)} {e['title']}{why_line(e)}")
         else:
-            print("  予約  : なし")
+            out("  予約  : なし")
 
     # radiko
-    print("\n[radiko]")
+    out("\n[radiko]")
     if conf.get("RADIKO_RECORD", "yes").strip().lower() == "no":
-        print("  録らない設定です(RADIKO_RECORD=no)。下の予約が残っていても録りません")
+        out("  録らない設定です(RADIKO_RECORD=no)。下の予約が残っていても録りません")
     # tuner "R"=ライブ録音, "RT"=タイムフリー取得(旧台帳の"R"は両方混在)
     active_live = [e for e in entries
                    if e["tuner"] == "R" and e["start"] <= now < e["end"]]
@@ -314,29 +430,30 @@ def main():
     tf_procs = pgrep("radiko_timefree.sh|rec_radiko_ts")
     if active_live:
         for e in active_live:
-            print(f"  録音中: {e['title']} (〜{fmt_dt(e['end'], now)})")
+            out(f"  録音中: {e['title']} (〜{fmt_dt(e['end'], now)})")
         if len(active_live) != len(radiko_procs):
-            print(f"  (ライブ実プロセス: {len(radiko_procs)}本。"
+            out(f"  (ライブ実プロセス: {len(radiko_procs)}本。"
                   f"差分は旧形式のタイムフリー窓か終了済み)")
     if active_tf:
         for e in active_tf:
-            print(f"  取得中: {e['title']} (〜{fmt_dt(e['end'], now)})")
+            out(f"  取得中: {e['title']} (〜{fmt_dt(e['end'], now)})")
     if not active_live and not active_tf:
         if radiko_procs or tf_procs:
-            print("  録音中: (台帳外のradikoプロセスあり)")
+            out("  録音中: (台帳外のradikoプロセスあり)")
         else:
-            print("  待機中")
+            out("  待機中")
     future_r = sorted([e for e in entries
                        if e["tuner"] in ("R", "RT") and e["start"] > now
                        and (e["tuner"] == "R" or e.get("at_job"))],
                       key=lambda e: e["start"])
     if future_r:
         for e in future_r:
-            print(f"  予約  : {fmt_dt(e['start'], now)}"
+            out(f"  予約  : {fmt_dt(e['start'], now)}"
                   f"-{fmt_dt(e['end'], now)} {e['title']}{why_line(e)}")
     else:
-        print("  予約  : なし")
+        out("  予約  : なし")
 
+    n_at = n_future = None
     # atジョブ数との突き合わせ(参考)
     # 録音中・取得中のエントリはatジョブが起動済みで atq に無いのが正常。
     # 比較対象は「開始前の予約」のみ。
@@ -345,12 +462,28 @@ def main():
                              text=True).stdout.strip()
         n_at = len(atq.splitlines()) if atq else 0
         n_future = len([e for e in entries if e["start"] > now])
-        print(f"\n(atジョブ: {n_at}件 / 開始前の予約: {n_future}件)")
+        out(f"\n(atジョブ: {n_at}件 / 開始前の予約: {n_future}件)")
         if n_at < n_future:
-            print("  注意: atジョブが開始前の予約より少ないようです。"
+            out("  注意: atジョブが開始前の予約より少ないようです。"
                   "schedule_programs.py の再実行を検討してください")
     except FileNotFoundError:
         pass
+
+    if as_json:
+        rk_off = conf.get("RADIKO_RECORD", "yes").strip().lower() == "no"
+        skip_ids, fm_ok = screen_extra()
+        items, skipped = screen_items(entries, cache.get("programs", []),
+                                      skip_ids, fm_ok, rk_off, now)
+        print(json.dumps({
+            "text": "\n".join(lines).strip(),
+            "now": now.strftime(TIME_FMT),
+            "fails": [{"at": ts.strftime(TIME_FMT), "kind": k, "title": x}
+                      for ts, k, x in fails],
+            "tuners": tuners, "radiko_off": rk_off,
+            "stations": {x["sid"]: x["name"]
+                         for x in cache.get("stations", [])},
+            "items": items, "skipped": skipped,
+            "at": n_at, "future": n_future}, ensure_ascii=False))
 
 
 if __name__ == "__main__":
